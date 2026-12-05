@@ -1,0 +1,43 @@
+[tasks.codex-status]
+description = "Показать версии CLI и фонового App Server через стандартный сокет"
+run = "./scripts/codex-status.sh"
+
+[tasks.codex-queue]
+description = "Поставить текст в очередь существующего чата: UUID и промпт; модель чата сохраняется"
+run = "sh ./scripts/codex-queue.sh"
+
+[tasks.codex-preset]
+description = "Ручной вызов Hammerspoon-пресета в текущем чате или безопасный ping"
+run = "sh ./scripts/codex-preset.sh"
+
+[tasks.test-ui-cycle]
+description = "Ручной запуск полного теста на выделенном чате: review → queue → restore"
+run = "python3 ./scripts/test-ui-queue-cycle.py"
+
+[tasks.check-ui-cycle]
+description = "Проверить диспетчеризацию без запуска Hammerspoon или управления Desktop"
+run = "python3 -B -m unittest discover -s tests -v"
+
+[tasks.diagnose-ui-cycle]
+description = "Проверить доставку URL Hammerspoon без управления Desktop"
+run = "python3 -B ./scripts/diagnose-ui-cycle.py"
+
+[tasks.start]
+description = "Запустить HTTPS-панель через mkcert для Mac и локальной сети, вывести защищённые адреса"
+run = "python3 -B ./scripts/start-panel.py"
+
+[tasks.dev]
+description = "Запустить веб-панель для разработки"
+run = "python3 -B ./src/server.py"
+
+[tasks.test-ui-cancel]
+description = "Ручной тест удаления и Stop на Luna; оставляет очередь приостановленной"
+run = "python3 -B ./scripts/test-ui-cancel.py"
+
+[tasks.diagnose-cancel-ui]
+description = "Прочитать AX-структуру окон Codex без отправки сообщений и нажатия кнопок"
+run = "python3 -B ./scripts/diagnose-cancel-ui.py"
+
+[tasks.pair]
+description = "Выдать одноразовый код сопряжения браузера на 5 минут"
+run = "python3 -B ./src/pairing.py"

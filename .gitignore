@@ -1,0 +1,6 @@
+.local/
+__pycache__/
+
+# Local diagnostic output
+*.log
+.DS_Store

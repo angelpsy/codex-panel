@@ -1,0 +1,17 @@
+[
+  {
+    "id": "review-behavior",
+    "label": "Ревью поведения",
+    "prompt": "review-behavior.md"
+  },
+  {
+    "id": "review-quality",
+    "label": "Ревью качества",
+    "prompt": "review-quality.md"
+  },
+  {
+    "id": "review-figma",
+    "label": "Сверить с Figma",
+    "prompt": "review-figma.md"
+  }
+]

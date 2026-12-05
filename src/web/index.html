@@ -1,0 +1,333 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Codex Panel</title>
+<style>
+:root{font-family:system-ui;color:#e7eef7;background:#101820;color-scheme:dark}body{max-width:640px;margin:auto;padding:24px 18px}h1{font-size:28px;margin-bottom:8px}header{margin-bottom:28px}small,.muted{color:#9eaebf}button,input{font:inherit}button{cursor:pointer;border:1px solid #354657;border-radius:14px;background:#1b2a38;color:inherit;padding:16px;text-align:left;min-height:56px;width:100%;margin:6px 0}button:disabled{opacity:.45;cursor:default}button:hover{border-color:#79baff}.chat{min-height:88px;font-size:18px}.chat small{display:block;font-size:13px;margin:7px 0 0 28px;overflow-wrap:anywhere}.selected{border-color:#79baff}#connection{font-size:14px}#error{color:#ffb2a9;white-space:pre-wrap}section{margin-top:24px}#detail{border-top:1px solid #354657;padding-top:18px}h2{font-size:21px;overflow-wrap:anywhere}.run{padding:14px;background:#192532;border-radius:12px;margin:10px 0;overflow-wrap:anywhere}.badge{color:#9dd9af}input{box-sizing:border-box;width:100%;padding:14px;border-radius:10px;border:1px solid #354657}#login{margin:20px 0}footer{margin-top:28px;font-size:13px;color:#9eaebf}
+header{margin-bottom:16px}section:first-child{margin-top:0}.chat-card{border:1px solid #354657;border-radius:16px;margin:10px 0;overflow:hidden;background:#192532}.chat{display:flex;align-items:center;gap:12px;min-height:76px;margin:0;border:0;border-radius:0;background:transparent}.chat{touch-action:manipulation;user-select:none;-webkit-user-select:none}.chat>*{pointer-events:none}.chat-title{flex:1;overflow-wrap:anywhere}.status-icon{font-size:22px;color:#9eaebf}.chat-actions{padding:0 14px 14px;border-top:1px solid #354657}.chat-actions p{font-size:14px}.chat[aria-expanded="true"]{background:#203346}button:focus-visible{outline:2px solid #79baff;outline-offset:-3px}#error:empty{display:none}
+.request-prompt{white-space:pre-wrap;color:#e7eef7}summary{cursor:pointer;min-height:44px;display:flex;align-items:center}
+.spinner{display:inline-block;flex:0 0 16px;width:16px;height:16px;box-sizing:border-box;border:2px solid #354657;border-top-color:#e7eef7;border-right-color:#e7eef7;border-radius:50%;animation:spin .8s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.spinner{animation:none}}
+.mode-actions{display:flex;gap:8px}.mode-actions button{flex:1;text-align:center;font-size:23px}.mode-actions button[aria-pressed="true"]{border-color:#79baff;background:#203346}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px}#fullscreen{flex:0 0 28px;width:28px;min-height:28px;padding:4px;margin:0;text-align:center;font-size:14px;line-height:20px;border:0;border-radius:6px;background:transparent}html:fullscreen{overflow:auto}
+.action-status{display:block;font-size:13px;color:#9dd9af;margin-top:6px}.chat .action-status{margin:6px 0 0}.has-activity{border-color:#64876f}.queue-controls{display:flex;gap:8px}.queue-controls button{flex:1;font-size:14px}
+.chat-heading{display:flex;align-items:center}.chat-heading .chat{flex:1;min-width:0}.pin-chat{flex:0 0 44px;width:44px;min-height:44px;padding:8px;margin:0 8px 0 0;border:0;background:transparent;text-align:center;font-size:16px;filter:grayscale(1);opacity:.6}.pin-chat[aria-pressed="true"]{filter:none;opacity:1;background:#203346}
+#connection.ready{color:#9dd9af}#connection.not-ready{color:#e7c88a}
+
+.action-row{display:flex;align-items:stretch;border:1px solid #354657;border-radius:14px;background:#1b2a38;margin:6px 0;overflow:hidden;height:80px;box-sizing:border-box}
+.action-row:hover{border-color:#79baff}.action-row.has-activity{border-color:#64876f}
+.action-row button{border:0;background:transparent;margin:0;border-radius:0;min-height:0;width:auto}
+.action-row .action-launch{flex:1;min-width:0;padding:12px 16px;display:flex;flex-direction:column;justify-content:center;gap:5px}
+.action-row .action-label{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.action-row .action-meta{display:flex;align-items:center;gap:6px;color:#9eaebf;font-size:13px;line-height:18px;min-width:0;max-width:100%}
+.action-row .action-meta-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.action-row.has-activity .action-meta{color:#9dd9af}
+.action-row .action-cancel{flex:0 0 48px;width:48px;padding:0;text-align:center;font-size:22px;align-self:stretch}
+.action-row .action-cancel:hover{background:#293b4b}.action-row .action-cancel.empty{visibility:hidden;pointer-events:none}
+.action-row .spinner{width:12px;height:12px;flex-basis:12px}
+.chat-controls{display:grid;grid-template-columns:minmax(0,1fr) repeat(3,44px);gap:6px;margin:6px 0;height:56px}
+.chat-controls button{margin:0;min-height:56px;height:56px;padding:8px;text-align:center;font-size:20px}
+.chat-controls .open-chat{font-size:14px;line-height:18px;min-width:0}
+.chat-controls-status{height:18px;line-height:18px;font-size:12px!important;margin:6px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chat-title .action-status{min-height:18px;line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chat-model-line{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:28px;margin:10px 0;position:relative}
+.chat-model-line>p{margin:0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chat-help{flex:0 0 28px}
+.chat-help .chat-help-button{width:28px;min-height:28px;height:28px;margin:0;padding:0;text-align:center;border-radius:50%;font-size:14px;line-height:26px;background:transparent}
+.chat-help-popup{position:absolute;z-index:10;top:calc(100% + 6px);right:0;width:min(320px,calc(100vw - 76px));box-sizing:border-box;padding:14px;border:1px solid #648096;border-radius:12px;background:#20303f;box-shadow:0 8px 24px #0008;font-size:13px;line-height:1.45}
+.chat-help-popup p{margin:0 0 10px!important;font-size:13px!important}.chat-help-popup p:last-child{margin-bottom:0!important}
+.chat-card:has(.chat-help-popup:not([hidden])){overflow:visible}
+/* Pairing form keeps instruction, field and action separated on small screens. */
+#login {
+ box-sizing:border-box;
+ max-width:440px;
+ margin:28px auto;
+ padding:24px;
+ border:1px solid #354657;
+ border-radius:18px;
+ background:#192532;
+}
+#login .pair-instruction {margin:0 0 24px;color:#9eaebf;font-size:15px;line-height:1.6}
+#login code {display:inline-block;margin-top:8px;padding:6px 10px;border-radius:8px;background:#101820;color:#e7eef7;white-space:nowrap}
+#login label {display:block;margin-bottom:10px;font-size:14px;line-height:1.4}
+#login input {min-height:56px;margin:0;font-size:22px;letter-spacing:.16em;background:#101820}
+#login input:focus-visible {outline:2px solid #79baff;outline-offset:2px}
+#login button {margin:20px 0 0;text-align:center;background:#294861;border-color:#527c9b;font-weight:600}
+@media(max-width:360px) {#login {padding:20px}}
+</style>
+<header><div id="connection" role="status">◌ Проверяем соединение…</div><button id="fullscreen" type="button" aria-label="На весь экран" title="На весь экран" aria-pressed="false">⛶</button></header>
+<div id="login" hidden>
+ <p class="pair-instruction" id="pair-instruction">Получите одноразовый код в терминале Mac<br><code>mise run pair</code></p>
+ <label for="key">Восьмизначный код</label>
+ <input id="key" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="8" aria-describedby="pair-instruction">
+ <button id="connect" type="button">Подключиться</button>
+</div>
+<p id="error" role="alert"></p><main><section aria-label="Чаты"><div id="chats"></div></section><section><h2>Выполнение</h2><div id="runs" class="muted">Пока нет действий</div></section></main><footer>Обновление каждые 5 секунд. Во время переключения настроек оставьте Desktop свободным.</footer>
+<script>
+let token=location.hash.slice(1)||sessionStorage.getItem('panel-key')||'';history.replaceState(null,'',location.pathname);if(token)sessionStorage.setItem('panel-key',token);
+let selected=null,state=null,online=false,loading=false,touching=false,pending=null,modeSwitch=false;
+let dependencyNotice=false;
+let helpChatId=null;
+function makeId(){let b=crypto.getRandomValues(new Uint8Array(16));b[6]=(b[6]&15)|64;b[8]=(b[8]&63)|128;let h=[...b].map(v=>v.toString(16).padStart(2,'0')).join('');return h.slice(0,8)+'-'+h.slice(8,12)+'-'+h.slice(12,16)+'-'+h.slice(16,20)+'-'+h.slice(20)}
+const $=id=>document.getElementById(id),names={waiting_for_chat:'Ожидает отправки группы в Desktop',desktop_queued:'В очереди Desktop',group_finishing:'Ответ получен · ждём завершения группы',completed_group:'Группа завершена',failed_group:'Группа завершена с ошибкой',opening:'Открываем чат',capturing:'Запоминаем исходные настройки',switching:'Выбираем модель действия',enqueueing:'Отправляем промпт',queued:'Ожидаем запуска в Desktop',turn_finished:'Ответ получен',opening_for_restore:'Открываем чат для возврата',settings_ready:'Extra High уже выбран',settings_preserved:'Extra High сохранён',restoring:'Возвращаем Astra / Medium',completed:'Готово · Astra / Medium восстановлен',failed_restored:'Действие не завершено · Astra / Medium восстановлен',needs_attention:'Требуется внимание',running:'Выполняется',cancelled:'Удалён из очереди · не выполнялся'};
+async function api(path,body){let r=await fetch(path,{method:body?'POST':'GET',headers:{...(token?{Authorization:'Bearer '+token}:{}),...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(path==='/api/mode'?50000:5000)});let d=await r.json();if(!r.ok){if(r.status===401)$('login').hidden=false;throw Error(d.error)}return d}
+function text(tag,value,cls){let e=document.createElement(tag);e.textContent=value;if(cls)e.className=cls;return e}
+const terminalRuns=['completed','failed_restored','cancelled','completed_group','failed_group'];
+function actionStatus(runs){
+ const queued=runs.filter(r=>['waiting_for_chat','desktop_queued','queued'].includes(r.status)).length;
+ const running=runs.filter(r=>!terminalRuns.includes(r.status)&&!['waiting_for_chat','desktop_queued','queued','needs_attention'].includes(r.status)).length;
+ const errors=runs.filter(r=>r.status==='needs_attention').length;
+ return [queued?'В очереди: '+queued:'',running?'Выполняется: '+running:'',errors?'Требует внимания: '+errors:''].filter(Boolean).join(' · ');
+}
+async function manageQueue(threadId,operation){
+ try{
+  const result=await api('/api/queue/'+operation,{threadId});
+  $('error').textContent=result.message||'';
+  await refresh();
+ }catch(error){$('error').textContent=error.message}
+}
+function actionRequests(runs){
+ const active=runs.filter(r=>!terminalRuns.includes(r.status));
+ const cancelling=runs.find(r=>['requested','working'].includes(r.cancelOperation?.status));
+ const candidates=active.filter(r=>r.cancelKind).sort((a,b)=>(a.createdAt||0)-(b.createdAt||0));
+ const target=cancelling||candidates.find(r=>r.cancelKind==='stop')||candidates[0];
+ return {active,target,cancelling};
+}
+function renderActionRow(a,c,runs){
+ const {active,target,cancelling}=actionRequests(runs);
+ const row=text('div','','action-row');row.setAttribute('role','group');row.setAttribute('aria-label',a.label);
+ if(active.length||cancelling)row.classList.add('has-activity');
+ const main=text('button','','action-launch');main.type='button';main.id='action-'+c.id+'-'+a.id;
+ main.disabled=!online||modeSwitch;
+ main.setAttribute('aria-label',(active.length?'Добавить ещё один запрос: ':'Запустить: ')+a.label);
+ main.append(text('span',a.label,'action-label'));
+ const meta=text('span','','action-meta');meta.setAttribute('aria-live','polite');
+ const latest=[...runs].sort((a,b)=>(b.createdAt||0)-(a.createdAt||0))[0];
+ const activity=actionStatus(active);
+ let caption=activity||a.model+' / '+a.effort;
+ if(active.length&&active.every(r=>r.status==='group_finishing'))caption='Ответ получен · завершаем группу';
+ if(cancelling)caption=cancelling.cancelOperation.kind==='stop'?'Останавливаем…':'Удаляем из очереди…';
+ else if(latest?.cancelOperation?.status==='failed'&&!active.length)caption='Отмена не выполнена · см. журнал';
+ else if(latest?.cancelOperation?.status==='deleted'&&!active.length)caption='Удалён из очереди';
+ else if(latest?.cancelOperation?.status==='stopped'&&!active.length)caption='Остановлен · очередь на паузе';
+ if(cancelling||active.some(r=>r.cancelKind==='stop'||r.status==='running'))meta.append(text('span','','spinner'));
+ meta.append(text('span',caption,'action-meta-text'));meta.title=caption;
+ main.append(meta);main.onclick=()=>launch(a.id,c.id);row.append(main);
+ const cancel=text('button','','action-cancel');cancel.type='button';cancel.id='cancel-action-'+c.id+'-'+a.id;
+ if(target){
+  const stop=(target.cancelKind||target.cancelOperation?.kind)==='stop';
+  const label=(stop?'Остановить текущий запрос: ':'Удалить ближайший запрос из очереди: ')+a.label;
+  cancel.title=label;cancel.setAttribute('aria-label',label);
+  cancel.textContent=stop?'■':'×';cancel.disabled=!online||modeSwitch||Boolean(cancelling);
+  if(cancelling){cancel.textContent='';cancel.append(text('span','','spinner'))}
+  cancel.onclick=async()=>{
+   cancel.disabled=true;
+   try{await api('/api/cancel',{threadId:target.threadId,requestId:target.requestId,kind:target.cancelKind});$('error').textContent='';await refresh()}
+   catch(e){$('error').textContent=e.message;cancel.disabled=!online||modeSwitch}
+  };
+ }else{
+  cancel.disabled=true;cancel.tabIndex=-1;cancel.classList.add('empty');cancel.setAttribute('aria-hidden','true');
+ }
+ row.append(cancel);return row;
+}
+function renderChatControls(c,runs){
+ const paused=Boolean(c.queuePaused||runs.some(r=>r.queuePaused));
+ const waiting=runs.some(r=>r.status==='waiting_for_chat');
+ const cancelling=runs.some(r=>['requested','working'].includes(r.cancelOperation?.status));
+ const unavailable=!online||modeSwitch;
+ const row=text('div','','chat-controls');row.setAttribute('role','group');row.setAttribute('aria-label','Управление чатом');
+ const open=text('button','↗ Открыть на Mac','open-chat');open.type='button';open.id='open-'+c.id;open.disabled=unavailable;
+ open.onclick=async()=>{try{await api('/api/open',{threadId:c.id})}catch(e){$('error').textContent=e.message}};
+ const unpause=text('button','▶');unpause.type='button';unpause.id='unpause-'+c.id;
+ unpause.disabled=unavailable||!paused||c.status!=='idle'||waiting||cancelling;
+ unpause.title=paused?'Снять паузу панели после очистки очереди':'Пауза панели не установлена';
+ unpause.setAttribute('aria-label','Снять паузу панели');
+ unpause.onclick=async()=>{unpause.disabled=true;try{await api('/api/queue/unpause',{threadId:c.id});$('error').textContent='';await refresh()}catch(e){$('error').textContent=e.message;await refresh()}};
+ const retry=text('button','↻');retry.type='button';retry.id='retry-queue-'+c.id;
+ retry.title='Продолжить отправку ожидающих запросов панели';retry.setAttribute('aria-label',retry.title);
+ retry.disabled=unavailable||!waiting||paused||cancelling;
+ retry.onclick=()=>manageQueue(c.id,'retry');
+ const clear=text('button','⌫');clear.type='button';clear.id='clear-queue-'+c.id;
+ clear.title='Очистить ещё не отправленные запросы панели';clear.setAttribute('aria-label',clear.title);
+ clear.disabled=unavailable||!waiting||cancelling;
+ clear.onclick=()=>{if(confirm('Удалить ещё не отправленные запросы этого чата из очереди панели?'))manageQueue(c.id,'clear')};
+ row.append(open,unpause,retry,clear);
+ const status=text('p',paused?'Очередь на паузе · Resume отключён':waiting?'Есть запросы, ожидающие отправки':'Управление чатом','muted chat-controls-status');
+ status.title=status.textContent;status.setAttribute('role','status');
+ return [row,status];
+}
+function renderModelHelp(c){
+ const line=text('div','','chat-model-line');
+ line.append(text('p',c.model+' / '+c.reasoning_effort,'muted'));
+ const help=text('div','','chat-help');
+ const button=text('button','?','chat-help-button');button.type='button';button.id='help-'+c.id;
+ button.title='Что означают кнопки управления чатом';button.setAttribute('aria-label',button.title);
+ button.setAttribute('aria-expanded',String(helpChatId===c.id));button.setAttribute('aria-controls','help-popup-'+c.id);
+ const popup=text('div','','chat-help-popup');popup.id='help-popup-'+c.id;popup.hidden=helpChatId!==c.id;
+ popup.setAttribute('role','tooltip');button.setAttribute('aria-describedby',popup.id);
+ for(const explanation of [
+  '▶ Снять паузу панели — разрешить новые действия после очистки очереди. Не нажимает Resume в Desktop.',
+  '↻ Продолжить отправку — запустить обработку запросов, которые ещё ожидают отправки из панели.',
+  '⌫ Очистить ожидающие — удалить только неотправленные запросы панели. Очередь Desktop и выполняющиеся запросы сохраняются.',
+  'Серые кнопки сейчас недоступны.'
+ ])popup.append(text('p',explanation));
+ button.onclick=()=>{helpChatId=helpChatId===c.id?null:c.id;popup.hidden=helpChatId!==c.id;button.setAttribute('aria-expanded',String(!popup.hidden))};
+ help.append(button,popup);line.append(help);return line;
+}
+function closeChatHelp(){
+ if(!helpChatId)return;
+ const id=helpChatId;helpChatId=null;
+ const popup=$('help-popup-'+id),button=$('help-'+id);
+ if(popup)popup.hidden=true;if(button)button.setAttribute('aria-expanded','false');
+}
+function detail(){if(state)render()}
+function render(){
+ if(!touching){
+  const focus=document.activeElement?.id;
+  $('chats').replaceChildren();
+  for(const c of state.chats){
+   const expanded=selected?.id===c.id;
+   const card=text('div','','chat-card');
+   const b=text('button','','chat');b.id='chat-'+c.id;
+   b.setAttribute('aria-expanded',String(expanded));b.setAttribute('aria-controls','actions-'+c.id);
+   const stale=state.dataReady===false;
+   const icon=text('span',stale?'?':c.status==='busy'?'':'○',!stale&&c.status==='busy'?'status-icon spinner':'status-icon');icon.setAttribute('role','img');icon.setAttribute('aria-label',stale?'Статус пока неизвестен':c.status==='busy'?'Чат занят':'Свободен');
+   const title=text('span',c.title,'chat-title');
+   const chatRuns=state.runs.filter(r=>r.threadId===c.id);
+   const status=actionStatus(chatRuns);
+   const chatProgress=text('small',status||'\u00a0','action-status');chatProgress.title=status;title.append(chatProgress);
+   b.append(icon,title);
+   b.type='button';
+   b.onclick=()=>{
+    touching=false;helpChatId=null;
+    selected=selected?.id===c.id?null:c;
+    render();
+   };
+   const heading=text('div','','chat-heading');
+   const pin=text('button','📌','pin-chat');
+   pin.type='button';pin.id='pin-'+c.id;
+   pin.title=c.pinned?'Открепить чат':'Закрепить чат';
+   pin.setAttribute('aria-label',pin.title);pin.setAttribute('aria-pressed',String(Boolean(c.pinned)));
+   pin.disabled=!online;
+   pin.onclick=async()=>{
+    pin.disabled=true;
+    try{await api('/api/pin',{threadId:c.id,pinned:!c.pinned});$('error').textContent='';await refresh()}
+    catch(error){$('error').textContent=error.message;pin.disabled=false}
+   };
+   heading.append(b,pin);card.append(heading);
+   const content=text('div','','chat-actions');content.id='actions-'+c.id;content.hidden=!expanded;
+   if(expanded){
+    content.append(renderModelHelp(c));
+    content.append(...renderChatControls(c,chatRuns));
+    const modes=text('div','','mode-actions');
+    for(const [id,icon,label,model,effort] of [
+     ['extra','◆','Extra · Astra / High','gpt-6-astra','high'],
+     ['medium','◐','Средний · Astra / Medium','gpt-6-astra','medium'],
+     ['light','ϟ','Light · Sol 6.2 / Medium','gpt-6.2-sol','medium']
+    ]){
+     const button=text('button',icon);
+     button.title=label;button.setAttribute('aria-label',label);
+     button.setAttribute('aria-pressed',String(c.model===model&&c.reasoning_effort===effort));
+     button.disabled=!online||modeSwitch;
+     button.onclick=async()=>{
+      modeSwitch=true;render();$('error').textContent='';
+      try{await api('/api/mode',{threadId:c.id,mode:id})}
+      catch(e){$('error').textContent=e.message}
+      finally{modeSwitch=false;await refresh();render()}
+     };
+     modes.append(button);
+    }
+    content.append(modes);
+    for(const a of state.actions){
+     content.append(renderActionRow(a,c,chatRuns.filter(r=>r.actionId===a.id)));
+    }
+   }
+   card.append(content);$('chats').append(card);
+  }
+  if(!state.chats.length&&state.dataReady===false)$('chats').append(text('p','Чаты появятся автоматически, когда Codex предоставит данные.','muted'));
+  if(focus)$(focus)?.focus({preventScroll:true});
+ }
+ $('runs').replaceChildren();
+ for(const r of state.runs.filter((r,index)=>index<10||!['completed','failed_restored','cancelled','completed_group','failed_group'].includes(r.status))){
+  const el=text('article','','run');
+  el.append(text('strong',r.action?.label||r.actionId),text('p',r.chatTitle||'Чат'));
+  const target=r.executionTarget;
+  const model=target?.[0]==='gpt-6-astra'?'Astra':target?.[0];
+  const effort=({xhigh:'Extra High',medium:'Medium',high:'High',low:'Low'})[target?.[1]]||target?.[1];
+  el.append(text('p',target?'Модель запроса: '+model+' / '+effort:'Модель запроса пока не сохранена'));
+  if(r.prompt){const prompt=text('details','');prompt.append(text('summary','Исходный запрос'),text('p',r.prompt,'request-prompt'));el.append(prompt)}
+  el.append(text('p',r.turnStatus==='interrupted'?'Остановлен в Desktop':names[r.phase||r.status]||r.status));
+  if(r.error)el.append(text('p',r.error));
+  const cancellation=r.cancelOperation;
+  const cancelling=['requested','working'].includes(cancellation?.status);
+  if(r.queuePaused)el.append(text('p','Очередь на паузе · автоматическое продолжение отключено'));
+  if(cancelling)el.append(text('p',cancellation.kind==='stop'?'Останавливаем запрос…':'Удаляем из очереди…'));
+  if(cancellation?.status==='failed')el.append(text('p','Отмена не подтверждена: '+cancellation.error));
+  if(r.cancelUnavailable)el.append(text('p',r.cancelUnavailable));
+  if(r.canResume){
+   const retry=text('button','Продолжить этот запрос');retry.id='resume-'+r.requestId;
+   retry.disabled=!online||state.runs.some(x=>x.status==='running');
+   retry.onclick=async()=>{retry.disabled=true;try{await api('/api/resume',{threadId:r.threadId,requestId:r.requestId});$('error').textContent='';await refresh()}catch(e){$('error').textContent=e.message;retry.disabled=false}};
+   el.append(retry);
+  }
+  $('runs').append(el);
+ }
+ if(!state.runs.length)$('runs').textContent='Пока нет действий';
+}
+async function refresh(){
+ if(loading)return;loading=true;
+ try{
+  const next=await api('/api/state');
+  if(next.apiVersion!==2)throw Error('Сервер панели требует перезапуска: остановите прежний mise run start и запустите его снова.');
+  state=next;
+  if(selected&&state.dataReady!==false)selected=state.chats.find(c=>c.id===selected.id)||null;
+  online=state.dataReady!==false&&state.readiness?.ready!==false;
+  const health=state.readiness;
+  $('connection').textContent=health?(health.ready?'● ':'◌ ')+health.message:'◌ Проверка готовности требует перезапуска панели';
+  $('connection').title='Связь с панелью установлена · '+new Date().toLocaleTimeString();
+  $('connection').className=health?.ready?'ready':'not-ready';
+  if(state.dataReady===false){
+   dependencyNotice=true;
+   $('error').textContent='Данные Codex пока недоступны. Панель повторит проверку автоматически.'+(state.lastUpdatedAt?' Показаны последние известные данные.':'');
+  }else if(dependencyNotice){$('error').textContent='';dependencyNotice=false}
+  $('login').hidden=true;render();
+ }catch(e){
+  online=false;dependencyNotice=true;
+  $('connection').textContent='○ Нет соединения с панелью · повтор через 5 с';
+  $('connection').className='not-ready';$('error').textContent=e.message;detail();
+ }finally{loading=false}
+}
+async function launch(actionId,threadId){pending=pending&&pending.actionId===actionId&&pending.threadId===threadId?pending:{threadId,actionId,requestId:makeId()};try{await api('/api/run',pending);pending=null;$('error').textContent='';await refresh()}catch(e){$('error').textContent=e.message+' · При повторе используется тот же запрос.'}}
+function fullscreenElement(){
+ return document.fullscreenElement||document.webkitFullscreenElement;
+}
+function syncFullscreen(){
+ const active=Boolean(fullscreenElement());
+ const button=$('fullscreen');
+ button.textContent=active?'↙':'⛶';
+ button.setAttribute('aria-pressed',String(active));
+ button.title=active?'Выйти из полноэкранного режима':'На весь экран';
+ button.setAttribute('aria-label',button.title);
+}
+$('fullscreen').onclick=async()=>{
+ try{
+  if(fullscreenElement()){
+   const exit=document.exitFullscreen||document.webkitExitFullscreen;
+   await exit.call(document);
+  }else{
+   const root=document.documentElement;
+   const enter=root.requestFullscreen||root.webkitRequestFullscreen;
+   if(!enter){
+    $('error').textContent='Этот браузер не поддерживает полноэкранный режим страницы.';
+    return;
+   }
+   await enter.call(root);
+  }
+  syncFullscreen();
+ }catch(error){
+  $('error').textContent='Не удалось переключить полноэкранный режим: '+error.message;
+ }
+};
+document.addEventListener('fullscreenchange',syncFullscreen);
+document.addEventListener('webkitfullscreenchange',syncFullscreen);
+syncFullscreen();
+document.addEventListener('click',e=>{if(helpChatId&&!e.target.closest('.chat-help'))closeChatHelp()});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&helpChatId){const id=helpChatId;closeChatHelp();$('help-'+id)?.focus()}});
+$('connect').onclick=async()=>{try{await api('/api/pair',{code:$('key').value.trim()});token='';sessionStorage.removeItem('panel-key');$('key').value='';$('error').textContent='';await refresh()}catch(e){$('error').textContent=e.message}};$('chats').onpointerdown=()=>touching=true;window.addEventListener('pointerup',()=>{touching=false});window.addEventListener('pointercancel',()=>{touching=false});document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()});window.addEventListener('online',refresh);setInterval(refresh,5000);refresh();
+</script></html>
