@@ -260,12 +260,6 @@ function render(){
   if(cancelling)el.append(text('p',cancellation.kind==='stop'?'Останавливаем запрос…':'Удаляем из очереди…'));
   if(cancellation?.status==='failed')el.append(text('p','Отмена не подтверждена: '+cancellation.error));
   if(r.cancelUnavailable)el.append(text('p',r.cancelUnavailable));
-  if(r.canResume){
-   const retry=text('button','Продолжить этот запрос');retry.id='resume-'+r.requestId;
-   retry.disabled=!online||state.runs.some(x=>x.status==='running');
-   retry.onclick=async()=>{retry.disabled=true;try{await api('/api/resume',{threadId:r.threadId,requestId:r.requestId});$('error').textContent='';await refresh()}catch(e){$('error').textContent=e.message;retry.disabled=false}};
-   el.append(retry);
-  }
   $('runs').append(el);
  }
  if(!state.runs.length)$('runs').textContent='Пока нет действий';

@@ -34,7 +34,6 @@ class ChatStatusTests(unittest.TestCase):
             with patch.object(panel,'query',side_effect=mappings), \
                  patch.object(cycle,'query',side_effect=tuples), patch.object(cycle,'THREAD','chat'):
                 self.assertEqual(panel.chat('chat')['status'], 'busy' if busy else 'idle')
-                self.assertEqual(panel.removed_queue_request({'threadId':'chat','prompt':'absent'}),not busy)
                 if busy:
                     with self.assertRaises(RuntimeError):
                         cycle.require_idle()

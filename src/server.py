@@ -54,7 +54,7 @@ def readiness():
 
 def change_mode(tid, mode):
     model, effort, label, effort_label, level = MODES[mode]
-    spec = importlib.util.spec_from_file_location('mode_cycle', ROOT/'scripts/test-ui-queue-cycle.py')
+    spec = importlib.util.spec_from_file_location('mode_cycle', ROOT/'src/desktop.py')
     cycle = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(cycle)
     cycle.THREAD = tid
@@ -174,62 +174,34 @@ def manage_pending(tid, clear=False):
             subprocess.Popen([sys.executable,str(Path(__file__).resolve()),'--worker',str(path)],stdout=log,stderr=log)
         return {'started':True}
 
-def worker(path, resume=False):
+def worker(path):
     with (path.parent/'worker.lock').open('a') as lock:
         try: fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError: return
-        run_worker(path, resume)
+        run_worker(path)
 
-def run_worker(path, resume=False):
+def run_worker(path):
     state=json.loads(path.read_text())
-    spec=importlib.util.spec_from_file_location('cycle',ROOT/'scripts/test-ui-queue-cycle.py')
+    spec=importlib.util.spec_from_file_location('cycle',ROOT/'src/desktop.py')
     cycle=importlib.util.module_from_spec(spec);spec.loader.exec_module(cycle)
-    cycle.THREAD=state['threadId'];cycle.RUNTIME=path.parent
-    if not resume:
-        batch_spec = importlib.util.spec_from_file_location('desktop_queue', ROOT/'src/desktop_queue.py')
-        batch = importlib.util.module_from_spec(batch_spec)
-        batch_spec.loader.exec_module(batch)
-        with (DATA/('thread-' + state['threadId'] + '.lock')).open('a') as thread_lock:
-            fcntl.flock(thread_lock, fcntl.LOCK_EX)
-            try:
-                batch.run(ROOT, DATA, state['threadId'], cycle, CLI)
-            except Exception as error:
-                current = json.loads(path.read_text())
-                if current['status'] == 'waiting_for_chat':
-                    current.update(status='needs_attention', error=str(error))
-                    atomic(path, current)
-                print('Desktop queue stopped:', error, flush=True)
-        return
-    original_wait = cycle.wait_turn
-    cycle.wait_turn = lambda prompt, after, **kwargs: original_wait(prompt, after, timeout=3600, **kwargs)
-    try:
-        execution = state.get('action', {}).get('execution')
-        if execution:
-            cycle.configure_execution(execution)
-        with (ROOT/'.local/ui-cycle.lock').open('a') as ui_lock:
-            fcntl.flock(ui_lock, fcntl.LOCK_EX)
-            navigation = (ROOT/'.local/ui-navigation.lock').open('a')
-            fcntl.flock(navigation, fcntl.LOCK_EX)
-            def observe_turn(prompt, after, **kwargs):
-                fcntl.flock(navigation, fcntl.LOCK_UN)
-                try:
-                    return original_wait(prompt, after, timeout=3600, **kwargs)
-                finally:
-                    fcntl.flock(navigation, fcntl.LOCK_EX)
-            cycle.wait_turn = observe_turn
-            cycle.resume_existing()
-    except BaseException as e:
-        journal=path.parent/'ui-cycle.json'
-        phase=json.loads(journal.read_text()).get('phase') if journal.exists() else None
-        state.update(status=phase if phase in TERMINAL_RUNS else 'needs_attention',error=str(e));atomic(path,state)
-    else:
-        state.update(status='completed');atomic(path,state)
-    finally:
-        if 'navigation' in locals():
-            navigation.close()
+    cycle.THREAD=state['threadId']
+    batch_spec = importlib.util.spec_from_file_location('desktop_queue', ROOT/'src/desktop_queue.py')
+    batch = importlib.util.module_from_spec(batch_spec)
+    batch_spec.loader.exec_module(batch)
+    with (DATA/('thread-' + state['threadId'] + '.lock')).open('a') as thread_lock:
+        fcntl.flock(thread_lock, fcntl.LOCK_EX)
+        try:
+            batch.run(ROOT, DATA, state['threadId'], cycle, CLI)
+        except Exception as error:
+            current = json.loads(path.read_text())
+            if current['status'] == 'waiting_for_chat':
+                current.update(status='needs_attention', error=str(error))
+                atomic(path, current)
+            print('Desktop queue stopped:', error, flush=True)
+    return
 
-if len(sys.argv)>1 and sys.argv[1] in ('--worker','--resume-worker'):
-    worker(Path(sys.argv[2]),resume=sys.argv[1]=='--resume-worker');sys.exit()
+if __name__=='__main__' and len(sys.argv)>1 and sys.argv[1]=='--worker':
+    worker(Path(sys.argv[2]));sys.exit()
 
 TOKEN_PATH=DATA/'token'
 if not TOKEN_PATH.exists():
@@ -237,47 +209,6 @@ if not TOKEN_PATH.exists():
     with os.fdopen(fd,'w') as f:f.write(secrets.token_urlsafe(32))
 TOKEN=TOKEN_PATH.read_text().strip()
 LOCK=threading.Lock()
-PROCESS=None
-
-RECONCILE_LOCK = threading.Lock()
-
-def removed_queue_request(journal):
-    tid=journal['threadId']
-    if query('queue_1.sqlite','select id from queued_items where thread_id=?',(tid,)):
-        return False
-    if query('thread_history_1.sqlite',"select turn_id from (select turn_id,status from thread_turns where thread_id=? order by rollout_ordinal desc limit 1) where status='inProgress'",(tid,)):
-        return False
-    for row in query('thread_history_1.sqlite','select item_json from thread_items where thread_id=?',(tid,)):
-        item=json.loads(row['item_json'])
-        if item.get('type')=='userMessage' and any(part.get('type')=='text' and part.get('text')==journal['prompt'] for part in item.get('content',[])):
-            return False
-    return True
-
-def reconcile_removed_request(path):
-    # A missing queue row may briefly precede history ingestion. Require two
-    # consistent observations at least ten seconds apart, with no worker active.
-    with RECONCILE_LOCK, (ROOT/'.local/ui-cycle.lock').open('a') as lock:
-        try: fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        except BlockingIOError: return
-        request=json.loads(path.read_text());jp=path.parent/'ui-cycle.json'
-        if not jp.exists(): return
-        journal=json.loads(jp.read_text())
-        if request.get('status')!='needs_attention' or journal.get('phase')!='needs_attention' or journal.get('stoppedAtPhase')!='queued': return
-        if not journal.get('queueId') or not journal.get('prompt') or journal.get('threadId')!=request.get('threadId'): return
-        if not removed_queue_request(journal):
-            if 'queueAbsentSince' in request:
-                request.pop('queueAbsentSince');atomic(path,request)
-            return
-        now=time.time()
-        if 'queueAbsentSince' not in request:
-            request['queueAbsentSince']=now;atomic(path,request);return
-        if now-request['queueAbsentSince']<10:return
-        before=path.parent/'removed-queue-before.json'
-        if not before.exists():atomic(before,{'request':request,'journal':journal})
-        journal.update(phase='cancelled',error=None,cancelReason='Queue message removed before execution',reconciledAt=now)
-        request.update(status='cancelled',error=None)
-        atomic(jp,journal);atomic(path,request)
-
 
 def reconcile_desktop_request(path):
     request=json.loads(path.read_text())
@@ -285,7 +216,7 @@ def reconcile_desktop_request(path):
     if request.get('status')!='needs_attention' or not jp.exists():
         return
     journal=json.loads(jp.read_text())
-    if not journal.get('batchMode') or not journal.get('queueId'):
+    if not journal.get('queueId'):
         return
     tid=request['threadId']
     with (DATA/('thread-'+tid+'.lock')).open('a') as lock:
@@ -342,7 +273,6 @@ def runs():
     cancellation=cancel_service()
     for p in sorted(DATA.glob('*/request.json'),key=lambda p:p.stat().st_mtime,reverse=True):
         try:
-            reconcile_removed_request(p)
             reconcile_desktop_request(p)
             s=json.loads(p.read_text());j=p.parent/'ui-cycle.json'
             execution = s.get('action', {}).get('execution')
@@ -353,8 +283,7 @@ def runs():
             if j.exists():
                 journal=json.loads(j.read_text());s['phase']=journal['phase'];s['error']=journal.get('error',s.get('error'))
                 s['executionTarget']=journal.get('target')
-                # Recover old worker records that marked a safely restored failure as unresolved.
-                s['canResume'] = not journal.get('batchMode') and s['status']=='needs_attention' and journal['phase']=='needs_attention' and journal.get('stoppedAtPhase')=='queued' and bool(journal.get('queueId'))
+                s['canResume'] = False
                 if journal['phase'] in TERMINAL_RUNS:
                     s['status']=journal['phase']
                     s['turnStatus']=journal.get('turnStatus')
@@ -489,7 +418,6 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(404,{'error':'Не найдено'})
         except Exception as e:self.reply(503,{'error':str(e)})
     def do_POST(self):
-        global PROCESS
         if self.path=='/api/pair':return self.pair()
         if not secrets.compare_digest(self.headers.get('Authorization',''),'Bearer '+TOKEN) and not self.same_origin():
             return self.reply(403,{'error':'Недопустимый источник запроса'})
@@ -528,19 +456,6 @@ class Handler(BaseHTTPRequestHandler):
                     chat(tid)
                     change_mode(tid, body['mode'])
                     return self.reply(200, {'ok': True})
-                if self.path=='/api/resume':
-                    rid=str(uuid.UUID(body['requestId']));path=DATA/rid/'request.json'
-                    existing=next((r for r in runs() if r['requestId']==rid),None)
-                    if not existing or existing['threadId']!=tid or not existing.get('canResume'):
-                        raise ValueError('This request cannot be resumed')
-                    if any(r['requestId']!=rid and r['status']=='running' for r in runs()):
-                        raise ValueError('Another request requires attention')
-                    state=json.loads(path.read_text());state.update(status='running',error=None);atomic(path,state)
-                    with (path.parent/'worker.log').open('a') as log:
-                        try: PROCESS=subprocess.Popen([sys.executable,str(Path(__file__).resolve()),'--resume-worker',str(path)],stdout=log,stderr=log)
-                        except Exception as e:
-                            state.update(status='needs_attention',error=str(e));atomic(path,state);raise
-                    return self.reply(202,{'requestId':rid})
                 if self.path=='/api/open':
                     chat(tid)
                     with (ROOT/'.local/ui-navigation.lock').open('a') as navigation:
@@ -563,7 +478,7 @@ class Handler(BaseHTTPRequestHandler):
                 state={'requestId':rid,'threadId':tid,'chatTitle':c['title'],'actionId':a['id'],'status':'waiting_for_chat','createdAt':time.time(),'prompt':prompt_path.read_text(),'action':a}
                 path.parent.mkdir();atomic(path,state)
                 with (path.parent/'worker.log').open('w') as log:
-                    try:PROCESS=subprocess.Popen([sys.executable,str(Path(__file__).resolve()),'--worker',str(path)],stdout=log,stderr=log)
+                    try:subprocess.Popen([sys.executable,str(Path(__file__).resolve()),'--worker',str(path)],stdout=log,stderr=log)
                     except Exception as e:
                         state.update(status='needs_attention',error=str(e));atomic(path,state);raise
                 self.reply(202,{'requestId':rid})

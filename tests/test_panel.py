@@ -145,57 +145,14 @@ class RecoveryTests(unittest.TestCase):
                 self.assertEqual(panel.recent_chats(),['0','test','6','5','4'])
         db.close()
 
-class ResumeEndpointTests(unittest.TestCase):
-    def test_repeated_resume_request_starts_only_one_worker(self):
-        import io
-        tid='2bcaa6f8-00b4-5a3e-80bb-7d11b091a4fb'
-        rid='913fbd25-8a6a-5ffe-9374-e65c3e7bef15'
-        with tempfile.TemporaryDirectory() as tmp,patch.object(panel,'DATA',Path(tmp)), \
-             patch.object(panel.subprocess,'Popen') as spawn:
-            p=Path(tmp)/rid;p.mkdir()
-            panel.atomic(p/'request.json',{'requestId':rid,'threadId':tid,'status':'needs_attention','prompt':'existing'})
-            panel.atomic(p/'ui-cycle.json',{'phase':'needs_attention','stoppedAtPhase':'queued','queueId':'existing-queue'})
-            def call():
-                from unittest.mock import Mock
-                handler=object.__new__(panel.Handler)
-                body=json.dumps({'threadId':tid,'requestId':rid}).encode()
-                handler.path='/api/resume';handler.headers={'Content-Length':str(len(body))}
-                handler.rfile=io.BytesIO(body);handler.authorized=lambda:True;handler.same_origin=lambda:True;handler.reply=Mock()
-                handler.do_POST();return handler.reply.call_args.args[0]
-            self.assertEqual(call(),202)
-            self.assertEqual(call(),409)
-            spawn.assert_called_once()
-            self.assertIn('--resume-worker',spawn.call_args.args[0])
 
-class RemovedQueueTests(unittest.TestCase):
-    def fixture(self, root):
-        p=root/'.local/panel/request';p.mkdir(parents=True)
-        panel.atomic(p/'request.json',{'status':'needs_attention','threadId':'chat'})
-        panel.atomic(p/'ui-cycle.json',{'phase':'needs_attention','stoppedAtPhase':'queued','threadId':'chat','queueId':'queue','prompt':'exact prompt'})
-        return p/'request.json'
 
-    def test_deleted_message_is_cancelled_after_two_observations(self):
-        with tempfile.TemporaryDirectory() as tmp,patch.object(panel,'ROOT',Path(tmp)), \
-             patch.object(panel,'query',return_value=[]),patch.object(panel.time,'time',side_effect=[100,105,111]):
-            p=self.fixture(Path(tmp))
-            panel.reconcile_removed_request(p)
-            self.assertEqual(json.loads(p.read_text())['status'],'needs_attention')
-            panel.reconcile_removed_request(p)
-            self.assertEqual(json.loads(p.read_text())['status'],'needs_attention')
-            panel.reconcile_removed_request(p)
-            self.assertEqual(json.loads(p.read_text())['status'],'cancelled')
-            self.assertTrue((p.parent/'removed-queue-before.json').exists())
-
-    def test_existing_queue_or_running_turn_keeps_block(self):
-        for rows in ([[{'id':'queue'}]],[[],[{'turn_id':'active'}]]):
-            with self.subTest(rows=rows), tempfile.TemporaryDirectory() as tmp,patch.object(panel,'ROOT',Path(tmp)), \
-                 patch.object(panel,'query',side_effect=rows):
-                p=self.fixture(Path(tmp));panel.reconcile_removed_request(p)
-                self.assertEqual(json.loads(p.read_text())['status'],'needs_attention')
-                self.assertNotIn('queueAbsentSince',json.loads(p.read_text()))
-
-    def test_message_that_started_is_never_cancelled(self):
-        rows=[[],[],[{'item_json':json.dumps({'type':'userMessage','content':[{'type':'text','text':'exact prompt'}]})}]]
-        with tempfile.TemporaryDirectory() as tmp,patch.object(panel,'ROOT',Path(tmp)),patch.object(panel,'query',side_effect=rows):
-            p=self.fixture(Path(tmp));panel.reconcile_removed_request(p)
-            self.assertEqual(json.loads(p.read_text())['status'],'needs_attention')
+class LegacyHistoryTests(unittest.TestCase):
+    def test_old_delivery_uses_common_reconciliation(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(panel,'DATA',Path(tmp)), patch.object(panel,'query',return_value=[]), patch.object(panel.time,'time',side_effect=[100,111,111]):
+            path=Path(tmp)/'old/request.json';path.parent.mkdir()
+            panel.atomic(path,{'threadId':'chat','status':'needs_attention'})
+            panel.atomic(path.parent/'ui-cycle.json',{'threadId':'chat','queueId':'old-q','prompt':'old prompt','afterOrdinal':0,'phase':'needs_attention','stoppedAtPhase':'queued'})
+            panel.reconcile_desktop_request(path)
+            panel.reconcile_desktop_request(path)
+            self.assertEqual(json.loads(path.read_text())['status'],'cancelled')

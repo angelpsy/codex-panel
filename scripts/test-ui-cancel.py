@@ -9,7 +9,7 @@ import time
 import uuid
 
 ROOT=Path(__file__).resolve().parents[1]
-spec=importlib.util.spec_from_file_location('cycle',ROOT/'scripts/test-ui-queue-cycle.py')
+spec=importlib.util.spec_from_file_location('cycle',ROOT/'src/desktop.py')
 cycle=importlib.util.module_from_spec(spec);spec.loader.exec_module(cycle)
 spec=importlib.util.spec_from_file_location('batch',ROOT/'src/desktop_queue.py')
 batch=importlib.util.module_from_spec(spec);spec.loader.exec_module(batch)

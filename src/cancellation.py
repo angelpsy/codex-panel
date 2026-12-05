@@ -141,7 +141,7 @@ class Service:
             fcntl.flock(lock,fcntl.LOCK_EX)
             if read(cp)['status']!='requested': return
             try:
-                spec=importlib.util.spec_from_file_location('cancel_cycle',self.root/'scripts/test-ui-queue-cycle.py')
+                spec=importlib.util.spec_from_file_location('cancel_cycle',self.root/'src/desktop.py')
                 cycle=importlib.util.module_from_spec(spec);spec.loader.exec_module(cycle)
                 cycle.THREAD=tid;cycle.CODEX_HOME=self.home
                 with (self.root/'.local/ui-cycle.lock').open('a') as ui, (self.root/'.local/ui-navigation.lock').open('a') as nav:
