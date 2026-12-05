@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """User-run cancellation probe; restricted to the dedicated chat. Never resumes."""
-import importlib.util
+import sys
 import json
 from pathlib import Path
 import re
@@ -9,15 +9,18 @@ import time
 import uuid
 
 ROOT=Path(__file__).resolve().parents[1]
-spec=importlib.util.spec_from_file_location('cycle',ROOT/'src/desktop.py')
-cycle=importlib.util.module_from_spec(spec);spec.loader.exec_module(cycle)
-spec=importlib.util.spec_from_file_location('batch',ROOT/'src/desktop_queue.py')
-batch=importlib.util.module_from_spec(spec);spec.loader.exec_module(batch)
+sys.path.insert(0, str(ROOT / 'src'))
+sys.path.insert(0, str(ROOT / 'scripts'))
+from desktop import DesktopClient
+import desktop_queue as batch
+from test_chat import TEST_CHAT_ID
+
+cycle = DesktopClient(TEST_CHAT_ID, root=ROOT)
 CLI='/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex'
 DATA=ROOT/'.local/panel'
 LOG=ROOT/'.local/cancel-test.json'
-PAUSE=DATA/('thread-'+cycle.THREAD+'-paused.json')
-state={'threadId':cycle.THREAD,'startedAt':time.time(),'phase':'preflight'}
+PAUSE=DATA/('thread-'+cycle.thread_id+'-paused.json')
+state={'threadId':cycle.thread_id,'startedAt':time.time(),'phase':'preflight'}
 
 def checkpoint(phase,**values):
     state.update(values,phase=phase);batch.write(LOG,state);print(phase,flush=True)
@@ -31,20 +34,20 @@ def wait(check,timeout=15):
     raise TimeoutError('Confirmation timed out: '+state['phase'])
 
 def queue_ids():
-    return {r[0] for r in cycle.query('queue_1.sqlite','select id from queued_items where thread_id=?',(cycle.THREAD,))}
+    return {r[0] for r in cycle.query('queue_1.sqlite','select id from queued_items where thread_id=?',(cycle.thread_id,))}
 
 def turn_status(turn):
-    rows=cycle.query('thread_history_1.sqlite','select status from thread_turns where thread_id=? and turn_id=?',(cycle.THREAD,turn))
+    rows=cycle.query('thread_history_1.sqlite','select status from thread_turns where thread_id=? and turn_id=?',(cycle.thread_id,turn))
     return rows[0][0] if rows else None
 
 def send(marker,seconds):
     prompt=(marker+'\nЭто технический тест отмены. Не читай файлы и не выполняй ревью. '
         +'Один раз вызови clock.sleep на '+str(seconds*1000)+' мс (или sleep '+str(seconds)+'). '
         +'Затем ответь одной строкой: тест завершён.')
-    after=cycle.query('thread_history_1.sqlite','select coalesce(max(rollout_ordinal),-1) from thread_items where thread_id=?',(cycle.THREAD,))[0][0]
+    after=cycle.query('thread_history_1.sqlite','select coalesce(max(rollout_ordinal),-1) from thread_items where thread_id=?',(cycle.thread_id,))[0][0]
     # Save before dispatch: failures never cause an automatic resend.
     checkpoint('sending',sendingMarker=marker)
-    result=subprocess.run([CLI,'queue','--thread',cycle.THREAD,'--message',prompt],capture_output=True,text=True,timeout=20)
+    result=subprocess.run([CLI,'queue','--thread',cycle.thread_id,'--message',prompt],capture_output=True,text=True,timeout=20)
     match=re.search(r'Queued message ([0-9a-f-]+) for thread',result.stdout)
     if result.returncode or not match:raise RuntimeError('Delivery uncertain; inspect Desktop before retrying')
     item=dict(marker=marker,prompt=prompt,afterOrdinal=after,queueId=match.group(1))
@@ -52,10 +55,10 @@ def send(marker,seconds):
     return item
 
 def press(action,marker):
-    return cycle.preset(action,dict(threadId=cycle.THREAD,marker=marker,expiresAt=time.time()+15))
+    return cycle.preset(action,dict(threadId=cycle.thread_id,marker=marker,expiresAt=time.time()+15))
 
 def require_empty_composer():
-    result=cycle.preset('test_stop_turn',dict(threadId=cycle.THREAD,
+    result=cycle.preset('test_stop_turn',dict(threadId=cycle.thread_id,
         marker='PANEL_CANCEL_TEST_PREFLIGHT',inspectOnly=True,expiresAt=time.time()+18))
     batch.write(ROOT/'.local/cancel-ui-preflight.json',result)
     windows=[w for w in result.get('observation',{}).get('windows',[]) if w.get('focused')]
@@ -69,11 +72,11 @@ def require_running_ui(marker,turn):
     observations=[]
     for attempt in range(3):
         before=turn_status(turn)
-        result=cycle.preset('test_stop_turn',dict(threadId=cycle.THREAD,marker=marker,
+        result=cycle.preset('test_stop_turn',dict(threadId=cycle.thread_id,marker=marker,
             inspectOnly=True,expiresAt=time.time()+18))
         after=turn_status(turn)
         observations.append(dict(before=before,after=after,ack=result,time=time.time()))
-        batch.write(ROOT/'.local/cancel-ui-active.json',dict(threadId=cycle.THREAD,
+        batch.write(ROOT/'.local/cancel-ui-active.json',dict(threadId=cycle.thread_id,
             turnId=turn,observations=observations))
         if before!='inProgress' or after!='inProgress':
             raise RuntimeError('Test turn ended during UI inspection; no additional messages sent')
@@ -89,14 +92,14 @@ def require_running_ui(marker,turn):
 def main():
     DATA.mkdir(parents=True,exist_ok=True)
     cycle.require_idle()
-    if batch.requests(DATA,cycle.THREAD):raise RuntimeError('Resolve pending panel requests in the test chat first')
+    if batch.requests(DATA,cycle.thread_id):raise RuntimeError('Resolve pending panel requests in the test chat first')
     if PAUSE.exists():raise RuntimeError('A deliberate pause exists; inspect '+str(PAUSE))
     with batch.navigation(ROOT):
         cycle.require_idle()
         cycle.configure_execution({'model':'gpt-6-luna','effort':'low','ui':{'model':'GPT-6 Luna','effort':'Light','level':1}})
-        cycle.open_test_chat()
+        cycle.open_chat()
         require_empty_composer()
-        cycle.apply_review();cycle.wait_settings(cycle.REVIEW)
+        cycle.apply_review();cycle.wait_settings(cycle.target)
         checkpoint('luna_selected')
         prefix='PANEL_CANCEL_TEST_'+str(uuid.uuid4())
         active=send(prefix+'_RUN',30)
@@ -112,7 +115,7 @@ def main():
         if cycle.find_turn(remove['prompt'],remove['afterOrdinal']):raise RuntimeError('Deletion lost race: request already started')
         checkpoint('deletion_confirmed')
         if turn_status(turn)!='inProgress' or keep['queueId'] not in queue_ids():raise RuntimeError('Running turn changed; no Stop click')
-        batch.write(PAUSE,dict(threadId=cycle.THREAD,turnId=turn,reason='Cancellation test: user stop; do not auto Resume',time=time.time()))
+        batch.write(PAUSE,dict(threadId=cycle.thread_id,turnId=turn,reason='Cancellation test: user stop; do not auto Resume',time=time.time()))
         checkpoint('stop_requested',pauseFile=str(PAUSE))
         press('test_stop_turn',active['marker'])
         wait(lambda:turn_status(turn)=='interrupted')

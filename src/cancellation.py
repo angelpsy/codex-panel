@@ -1,24 +1,21 @@
 """Targeted cancellation. Sidecar state avoids racing the queue worker's journal."""
 import fcntl
-import importlib.util
 import json
 import os
 from pathlib import Path
-import sqlite3
 import subprocess
 import sys
+import logging
 import time
 import uuid
 
-ACTIVE = ('requested', 'working')
+import codex_data
+from desktop import DesktopClient
+from request_state import ACTIVE_CANCEL as ACTIVE, delivery_path, is_unsent, read, write
 
-def read(path):
-    return json.loads(path.read_text())
+class CancelConflict(ValueError):
+    """Cancellation no longer matches the request or its current state."""
 
-def write(path, value):
-    tmp = path.with_name(path.name + '.' + str(uuid.uuid4()) + '.tmp')
-    tmp.write_text(json.dumps(value, ensure_ascii=False, indent=2))
-    tmp.replace(path)
 
 class Service:
     def __init__(self, root, data, home):
@@ -27,40 +24,33 @@ class Service:
     def paths(self, rid):
         rid = str(uuid.UUID(rid))
         directory = self.data / rid
-        return directory/'request.json', directory/'ui-cycle.json', directory/'cancel.json'
+        request = directory / 'request.json'
+        return request, delivery_path(request), directory / 'cancel.json'
 
     def query(self, database, sql, args):
-        with sqlite3.connect((self.home/database).as_uri()+'?mode=ro', uri=True, timeout=3) as db:
-            return db.execute(sql, args).fetchall()
+        return codex_data.query(self.home, database, sql, args)
 
     def locate(self, rid):
         request, jp, _ = self.paths(rid)
         state = read(request)
         if not jp.exists():
-            return {'kind':'unsent' if state['status']=='waiting_for_chat' else 'unknown'}
+            return {'kind':'unsent' if is_unsent(request, state) else 'unknown'}
         journal = read(jp)
         tid = state['threadId']
         if journal.get('threadId') != tid or not journal.get('prompt') or 'afterOrdinal' not in journal:
             return {'kind':'unknown'}
-        matches = set()
-        for turn, raw in self.query('thread_history_1.sqlite',
-                'select turn_id,item_json from thread_items where thread_id=? and rollout_ordinal>?',
-                (tid, journal['afterOrdinal'])):
-            item = json.loads(raw)
-            if item.get('type')=='userMessage' and any(p.get('type')=='text' and p.get('text')==journal['prompt'] for p in item.get('content',[])):
-                matches.add(turn)
-        queued = bool(journal.get('queueId') and self.query('queue_1.sqlite',
-            'select id from queued_items where thread_id=? and id=?', (tid,journal['queueId'])))
+        matches = codex_data.matching_turns(self.query, tid, journal['prompt'], journal['afterOrdinal'])
+        queued = bool(journal.get('queueId') and codex_data.queued_items(self.query, tid, journal['queueId']))
         if len(matches)>1 or (matches and queued):
             return {'kind':'unknown'}
         if matches:
             turn = next(iter(matches))
-            rows = self.query('thread_history_1.sqlite','select status from thread_turns where thread_id=? and turn_id=?',(tid,turn))
+            rows = codex_data.turn_status_rows(self.query, tid, turn)
             outcome = rows[0][0] if rows else None
-            latest = self.query('thread_history_1.sqlite','select turn_id,status from thread_turns where thread_id=? order by rollout_ordinal desc limit 1',(tid,))
-            if outcome=='inProgress' and latest==[(turn,'inProgress')]:
+            latest = codex_data.active_turn(self.query, tid)
+            if outcome=='inProgress' and latest==[(turn,)]:
                 return {'kind':'running','turnId':turn}
-            if outcome in ('completed','failed','interrupted'):
+            if outcome in codex_data.TURN_FINISHED:
                 return {'kind':'finished','turnId':turn,'turnStatus':outcome}
             return {'kind':'unknown'}
         return {'kind':'queued','queueId':journal['queueId']} if queued else {'kind':'absent'}
@@ -84,7 +74,7 @@ class Service:
         rp,jp,cp = self.paths(rid)
         state = read(rp)
         if state['threadId']!=tid or kind not in ('delete','stop'):
-            raise ValueError('Неверный запрос отмены')
+            raise CancelConflict('Неверный запрос отмены')
         with (self.data/('cancel-'+tid+'.lock')).open('a') as lock:
             fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
             old = read(cp) if cp.exists() else None
@@ -94,10 +84,10 @@ class Service:
                 return old
             view = self.view(rid)
             if view.get('cancelKind')!=kind:
-                raise ValueError(view.get('cancelUnavailable','Состояние запроса изменилось. Обновите панель.'))
+                raise CancelConflict(view.get('cancelUnavailable','Состояние запроса изменилось. Обновите панель.'))
             barrier = self.data/('thread-'+tid+'-cancel.json')
             if barrier.exists() and read(barrier).get('requestId')!=rid:
-                raise ValueError('В этом чате уже обрабатывается отмена')
+                raise CancelConflict('В этом чате уже обрабатывается отмена')
             live = self.locate(rid)
             op = dict(requestId=rid,threadId=tid,kind=kind,expected=live,
                 operationId=str(uuid.uuid4()),status='requested',createdAt=time.time())
@@ -107,6 +97,7 @@ class Service:
                 with (cp.parent/'cancel.log').open('a') as log:
                     subprocess.Popen([sys.executable,str(Path(__file__).resolve()),'--run',str(self.root),str(self.data),str(self.home),rid],stdout=log,stderr=log)
             except Exception as error:
+                logging.exception('Cancellation failed for request %s', rid)
                 op.update(status='failed',error=str(error));write(cp,op)
                 barrier.unlink(missing_ok=True)
                 raise
@@ -141,9 +132,7 @@ class Service:
             fcntl.flock(lock,fcntl.LOCK_EX)
             if read(cp)['status']!='requested': return
             try:
-                spec=importlib.util.spec_from_file_location('cancel_cycle',self.root/'src/desktop.py')
-                cycle=importlib.util.module_from_spec(spec);spec.loader.exec_module(cycle)
-                cycle.THREAD=tid;cycle.CODEX_HOME=self.home
+                cycle = DesktopClient(tid, root=self.root, home=self.home)
                 with (self.root/'.local/ui-cycle.lock').open('a') as ui, (self.root/'.local/ui-navigation.lock').open('a') as nav:
                     # Bounded wait; another long-running legacy cycle must not
                     # leave the cancellation request pending forever.
@@ -156,7 +145,7 @@ class Service:
                                 time.sleep(.2)
                     if self.locate(rid)!=op['expected']:
                         raise ValueError('Запрос изменил состояние. Обновите панель и выберите действие снова.')
-                    cycle.open_test_chat()
+                    cycle.open_chat()
                     if self.locate(rid)!=op['expected']:
                         raise ValueError('Запрос изменил состояние при открытии чата. Нажатий не было.')
                     journal=read(jp)
@@ -192,6 +181,7 @@ class Service:
                     else:raise TimeoutError('Нет подтверждения отмены в Desktop. Автоматического повтора нет.')
                     op.update(finishedAt=time.time(),error=None);write(cp,op)
             except Exception as error:
+                logging.exception('Cancellation failed for request %s', rid)
                 op.update(status='failed',error=str(error),finishedAt=time.time());write(cp,op)
             finally:
                 if barrier.exists() and read(barrier).get('operationId')==op['operationId']:

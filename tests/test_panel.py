@@ -1,8 +1,9 @@
-import importlib.util,json,tempfile,unittest
+import json,sys,tempfile,unittest
 from pathlib import Path
 from unittest.mock import patch
-spec=importlib.util.spec_from_file_location('panel',Path(__file__).resolve().parents[1]/'src/server.py')
-panel=importlib.util.module_from_spec(spec);spec.loader.exec_module(panel)
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
+import server as panel
+
 class PanelTests(unittest.TestCase):
     def test_pin_is_persisted_idempotently_and_can_be_removed(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(panel,'DATA',Path(tmp)), patch.object(panel,'chat'):
@@ -66,8 +67,8 @@ class PanelTests(unittest.TestCase):
         from unittest.mock import Mock
         cycle=Mock(); batch_module=Mock()
         with tempfile.TemporaryDirectory() as tmp, patch.object(panel,'DATA',Path(tmp)), \
-             patch.object(panel.importlib.util,'spec_from_file_location'), \
-             patch.object(panel.importlib.util,'module_from_spec',side_effect=[cycle,batch_module]), \
+             patch.object(panel,'DesktopClient',return_value=cycle), \
+             patch.object(panel,'desktop_queue',batch_module), \
              patch.object(panel,'chat') as chat:
             path=Path(tmp)/'request.json'
             panel.atomic(path,{'threadId':'target','prompt':'saved prompt','status':'waiting_for_chat'})
@@ -82,7 +83,7 @@ class PanelTests(unittest.TestCase):
         tid='2bcaa6f8-00b4-5a3e-80bb-7d11b091a4fb'
         rid='913fbd25-8a6a-5ffe-9374-e65c3e7bef15'
         with tempfile.TemporaryDirectory() as tmp, patch.object(panel,'DATA',Path(tmp)), \
-             patch.object(panel,'runs',return_value=[{'status':'running','threadId':tid}]), \
+             patch.object(panel,'check_databases'), patch.object(panel,'WORKERS', {}), \
              patch.object(panel,'chat',return_value={'title':'Busy chat','status':'busy'}), \
              patch.object(panel.subprocess,'Popen') as spawn:
             def send():
@@ -113,7 +114,8 @@ class PanelTests(unittest.TestCase):
             panel.atomic(p/'ui-cycle.json',{'phase':'needs_attention','error':'unknown outcome','target':['gpt-6-astra','xhigh']})
             result=panel.runs()[0]
             self.assertEqual(result['phase'],'needs_attention')
-            self.assertEqual(result['prompt'],'Saved prompt')
+            self.assertTrue(result['hasPrompt'])
+            self.assertNotIn('prompt', result)
             self.assertEqual(result['executionTarget'],['gpt-6-astra','xhigh'])
             self.assertEqual(result['chatTitle'],'Test chat')
             self.assertNotEqual(result['status'],'completed')

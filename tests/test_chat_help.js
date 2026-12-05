@@ -1,12 +1,13 @@
-const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
-const html=fs.readFileSync(__dirname+'/../src/web/index.html','utf8'),nodes=new Map();
-const text=(tag,value='',cls='')=>({tag,textContent:value,children:[],attrs:{},append(...children){this.children.push(...children)},setAttribute(k,v){this.attrs[k]=v},set id(v){this._id=v;nodes.set(v,this)},get id(){return this._id}});
-const ctx=vm.createContext({text,helpChatId:null,$:id=>nodes.get(id)});
-vm.runInContext(html.slice(html.indexOf('function renderModelHelp('),html.indexOf('function detail()')),ctx);
-ctx.renderModelHelp({id:'chat',model:'Luna',reasoning_effort:'low'});
-let button=nodes.get('help-chat'),popup=nodes.get('help-popup-chat');
-assert.equal(popup.hidden,true);button.onclick();assert.equal(popup.hidden,false);assert.equal(button.attrs['aria-expanded'],'true');
-ctx.renderModelHelp({id:'chat',model:'Luna',reasoning_effort:'low'});
-button=nodes.get('help-chat');popup=nodes.get('help-popup-chat');assert.equal(popup.hidden,false);
-ctx.closeChatHelp();assert.equal(popup.hidden,true);assert.equal(button.attrs['aria-expanded'],'false');
-console.log('Chat help: tap toggle, refresh persistence and close passed');
+const assert = require('node:assert/strict');
+const {createTestPanel} = require('./panel_fixture');
+
+(async () => {
+ const {panel:ctx, nodes} = await createTestPanel();
+ ctx.renderModelHelp({id:'chat',model:'Luna',reasoning_effort:'low'});
+ let button=nodes.get('help-chat'),popup=nodes.get('help-popup-chat');
+ assert.equal(popup.hidden,true);button.onclick();assert.equal(popup.hidden,false);assert.equal(button.attrs['aria-expanded'],'true');
+ ctx.renderModelHelp({id:'chat',model:'Luna',reasoning_effort:'low'});
+ button=nodes.get('help-chat');popup=nodes.get('help-popup-chat');assert.equal(popup.hidden,false);
+ ctx.closeChatHelp();assert.equal(popup.hidden,true);assert.equal(button.attrs['aria-expanded'],'false');
+ console.log('Chat help: tap toggle, refresh persistence and close passed');
+})().catch(e => {console.error(e); process.exitCode = 1;});

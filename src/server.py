@@ -1,24 +1,44 @@
 """Local Codex Panel. Standard library only; Codex databases are read-only."""
-import fcntl, importlib.util, ipaddress, json, os, secrets, sqlite3, subprocess, sys, threading, time, uuid
+import fcntl, ipaddress, json, logging, os, secrets, sqlite3, subprocess, sys, threading, time, uuid
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import cancellation
+import codex_data
+import desktop_queue
+import pairing
+import recovery
+from desktop import DesktopClient, DesktopError, codex_home
+from request_state import (
+    ATTENTION, TERMINAL as TERMINAL_RUNS, WAITING, apply_cancellation_view,
+    apply_delivery_view, delivery_path, is_unsent, read, save_delivery, write as atomic,
+)
+
+LOGGER = logging.getLogger(__name__)
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / '.local/panel'
-DATA.mkdir(parents=True, exist_ok=True)
-HOME = Path(os.environ.get('CODEX_HOME', Path.home()/'.codex')).expanduser().resolve()
+HOME = codex_home()
 CLI = '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex'
 ORDINARY_CHAT = "archived=0 and source='vscode' and thread_source in ('user','agent_created_thread')"
-TERMINAL_RUNS = ('completed', 'failed_restored', 'cancelled', 'completed_group', 'failed_group')
-MODES = {
+MODE_VALUES = {
     'extra': ('gpt-6-astra', 'high', 'GPT-6 Astra', 'High', 3),
     'medium': ('gpt-6-astra', 'medium', 'GPT-6 Astra', 'Medium', 2),
     'light': ('gpt-6.2-sol', 'medium', 'GPT-6.2 Sol', 'Medium', 2),
 }
 
+MODE_DISPLAY = {
+    'extra': ('◆', 'Extra · Astra / High'),
+    'medium': ('◐', 'Средний · Astra / Medium'),
+    'light': ('ϟ', 'Light · Sol 6.2 / Medium'),
+}
+
+
+def mode_entries():
+    return [(key, *MODE_DISPLAY[key], model, effort)
+            for key, (model, effort, *_ui) in MODE_VALUES.items()]
+
+
 def cancel_service():
-    spec=importlib.util.spec_from_file_location('panel_cancellation',Path(__file__).resolve().with_name('cancellation.py'))
-    module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
-    return module.Service(ROOT,DATA,HOME)
+    return cancellation.Service(ROOT, DATA, HOME)
 
 
 def readiness():
@@ -53,23 +73,32 @@ def readiness():
         return {'ready':False,'code':'unavailable','message':'Состояние Hammerspoon недоступно'}
 
 def change_mode(tid, mode):
-    model, effort, label, effort_label, level = MODES[mode]
-    spec = importlib.util.spec_from_file_location('mode_cycle', ROOT/'src/desktop.py')
-    cycle = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(cycle)
-    cycle.THREAD = tid
+    model, effort, label, effort_label, level = MODE_VALUES[mode]
+    cycle = DesktopClient(tid, root=ROOT, home=HOME)
     with (ROOT/'.local/ui-cycle.lock').open('a') as lock, (ROOT/'.local/ui-navigation.lock').open('a') as navigation:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         fcntl.flock(navigation, fcntl.LOCK_EX | fcntl.LOCK_NB)
         if (DATA/('thread-'+tid+'-cancel.json')).exists():
-            raise ValueError('Дождитесь завершения отмены запроса')
-        cycle.open_test_chat()
+            raise BlockingIOError('Дождитесь завершения отмены запроса')
+        cycle.open_chat()
         # The existing adapter accepts explicit model/effort values via restore.
         cycle.preset('restore', {'model': label, 'effort': effort_label, 'level': level})
         cycle.wait_settings((model, effort))
         atomic(DATA/('thread-'+tid+'-manual-mode.json'), {
             'revision':str(uuid.uuid4()), 'model':model, 'effort':effort,
             'ui':{'model':label, 'effort':effort_label, 'level':level}})
+
+class InvalidRequest(ValueError):
+    """The caller can correct the request and send it again."""
+
+
+class RequestConflict(ValueError):
+    """The command conflicts with the current panel or Desktop state."""
+
+
+class ChatNotFound(ValueError):
+    """The selected chat is no longer available to the panel."""
+
 
 class DataUnavailable(sqlite3.OperationalError):
     def __init__(self, database, cause):
@@ -82,16 +111,14 @@ class DataUnavailable(sqlite3.OperationalError):
 def query(db, sql, args=()):
     for attempt in range(2):
         try:
-            with sqlite3.connect((HOME/db).as_uri()+'?mode=ro', uri=True, timeout=.4) as c:
-                c.row_factory=sqlite3.Row
-                return [dict(r) for r in c.execute(sql,args)]
+            return codex_data.query(HOME, db, sql, args, timeout=.4, mappings=True)
         except sqlite3.OperationalError as error:
             if attempt:raise DataUnavailable(db,error) from error
             time.sleep(.1)
 
 
 def check_databases():
-    for name,table in [('state_5.sqlite','threads'),('thread_history_1.sqlite','thread_turns'),('queue_1.sqlite','queued_items')]:
+    for name,table in codex_data.DB_TABLES.items():
         query(name,'select 1 from '+table+' limit 0')
 
 
@@ -106,7 +133,7 @@ def pinned_chats():
 
 def set_pinned(tid, pinned):
     if type(pinned) is not bool:
-        raise ValueError('Неверное значение закрепления')
+        raise InvalidRequest('Неверное значение закрепления')
     if pinned:
         chat(tid)
     ids=pinned_chats()
@@ -120,17 +147,17 @@ def set_pinned(tid, pinned):
             valid={row['id'] for row in available}
             ids=[item for item in ids if item in valid]
         if len(ids)>=5:
-            raise ValueError('Можно закрепить не больше пяти чатов')
+            raise RequestConflict('Можно закрепить не больше пяти чатов')
         ids.insert(0,tid)
     atomic(DATA/'pinned-chats.json',ids)
 
 def chat(tid):
     rows=query('state_5.sqlite',"select id,coalesce(nullif(trim(name),''),'Без названия') as title,model,reasoning_effort from threads where id=? and "+ORDINARY_CHAT,(tid,))
-    if not rows: raise ValueError('Чат не найден')
+    if not rows: raise ChatNotFound('Чат не найден')
     r=rows[0]
     # Desktop may retain stale inProgress rows; the latest turn supersedes them.
-    busy=query('thread_history_1.sqlite',"select turn_id from (select turn_id,status from thread_turns where thread_id=? order by rollout_ordinal desc limit 1) where status='inProgress'",(tid,))
-    queued=query('queue_1.sqlite','select id from queued_items where thread_id=?',(tid,))
+    busy = codex_data.active_turn(query, tid)
+    queued = codex_data.queued_items(query, tid)
     r['status']='busy' if busy or queued else 'idle'
     r['pinned']=tid in pinned_chats()
     r['queuePaused']=(DATA/('thread-'+tid+'-paused.json')).exists()
@@ -145,108 +172,155 @@ def recent_chats():
               ' order by '+priority+' coalesce(nullif(recency_at_ms,0),nullif(recency_at,0)*1000,updated_at*1000) desc,id limit 5',pins)
     return [chat(r['id']) for r in ids]
 
-def atomic(path,value):
-    tmp=path.with_name(path.name+'.'+str(uuid.uuid4())+'.tmp'); tmp.write_text(json.dumps(value,ensure_ascii=False,indent=2)); tmp.replace(path)
+LOCK = threading.Lock()
+WORKERS = {}
+
+
+def reap_workers():
+    # Called under LOCK. The per-chat file lock also covers a worker from an old server.
+    for tid, (process, path) in list(WORKERS.items()):
+        code = process.poll()
+        if code is None:
+            continue
+        del WORKERS[tid]
+        if code != 0:
+            LOGGER.error('Queue worker for %s exited with code %s', tid, code)
+            with recovery.available(DATA / f'thread-{tid}.lock') as free:
+                if free:
+                    try:
+                        state = read(path)
+                        if is_unsent(path, state):
+                            state.update(status=ATTENTION, error='Обработчик завершился. Проверьте worker.log.')
+                            atomic(path, state)
+                    except (OSError, ValueError, KeyError):
+                        LOGGER.exception('Cannot record worker exit for request %s', path.parent.name)
+
+
+def start_worker(tid, path):
+    # Caller serializes scheduling and holds the thread lock until registration.
+    with (path.parent / 'worker.log').open('a') as log:
+        process = subprocess.Popen(
+            [sys.executable, str(Path(__file__).resolve()), '--worker', str(path)],
+            stdout=log, stderr=log,
+        )
+    WORKERS[tid] = process, path
+
+
+def schedule(tid, candidate=None):
+    if tid in WORKERS or any(
+        (DATA / f'thread-{tid}{suffix}').exists()
+        for suffix in ('-paused.json', '-cancel.json')
+    ):
+        return False
+    with recovery.available(DATA / f'thread-{tid}.lock') as free:
+        if not free:
+            return False
+        if candidate is None:
+            pending = desktop_queue.requests(DATA, tid)
+            if not pending:
+                return False
+            candidate = pending[0][0]
+        path = candidate
+        state = read(path)
+        if not is_unsent(path, state):
+            return False
+        try:
+            start_worker(tid, path)
+        except OSError:
+            state.update(status=ATTENTION, error='Не удалось запустить обработчик. Проверьте журнал на Mac.')
+            atomic(path, state)
+            raise
+        return True
+
 
 def manage_pending(tid, clear=False):
-    with (DATA/('thread-' + tid + '.lock')).open('a') as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            if clear:
-                raise ValueError('Очередь сейчас обрабатывается. Очистка доступна после остановки обработчика.')
-            return {'started': False, 'message': 'Обработчик очереди уже работает'}
-        pending=[]
-        for path in DATA.glob('*/request.json'):
-            state=json.loads(path.read_text())
-            if state['threadId']==tid and state['status']=='waiting_for_chat' and not (path.parent/'ui-cycle.json').exists():
-                pending.append((path,state))
-        if clear:
-            for path,state in pending:
-                state.update(status='cancelled',error=None,cancelReason='Removed from panel queue by user')
-                atomic(path,state)
-            return {'cancelled':len(pending)}
-        if not pending:
-            return {'started':False,'message':'Нет ожидающих запросов панели'}
-        pending.sort(key=lambda item:item[1].get('createdAt',item[0].stat().st_ctime))
-        path=pending[0][0]
-        with (path.parent/'worker.log').open('a') as log:
-            subprocess.Popen([sys.executable,str(Path(__file__).resolve()),'--worker',str(path)],stdout=log,stderr=log)
-        return {'started':True}
+    reap_workers()
+    if not clear:
+        started = schedule(tid)
+        return {'started': started, 'message': '' if started else 'Нет доступных запросов для отправки'}
+    with recovery.available(DATA / f'thread-{tid}.lock') as free:
+        if not free or tid in WORKERS:
+            raise RequestConflict('Очередь сейчас обрабатывается. Очистка доступна после остановки обработчика.')
+        pending = [(path, state) for path, state in desktop_queue.requests(DATA, tid)
+                   if is_unsent(path, state)]
+        for path, state in pending:
+            state.update(status='cancelled', error=None, cancelReason='Removed from panel queue by user')
+            atomic(path, state)
+        return {'cancelled': len(pending)}
+
 
 def worker(path):
-    with (path.parent/'worker.lock').open('a') as lock:
-        try: fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError: return
-        run_worker(path)
+    with recovery.available(path.parent / 'worker.lock') as free:
+        if free:
+            run_worker(path)
 
 def run_worker(path):
     state=json.loads(path.read_text())
-    spec=importlib.util.spec_from_file_location('cycle',ROOT/'src/desktop.py')
-    cycle=importlib.util.module_from_spec(spec);spec.loader.exec_module(cycle)
-    cycle.THREAD=state['threadId']
-    batch_spec = importlib.util.spec_from_file_location('desktop_queue', ROOT/'src/desktop_queue.py')
-    batch = importlib.util.module_from_spec(batch_spec)
-    batch_spec.loader.exec_module(batch)
+    cycle = DesktopClient(state['threadId'], root=ROOT, home=HOME)
     with (DATA/('thread-' + state['threadId'] + '.lock')).open('a') as thread_lock:
         fcntl.flock(thread_lock, fcntl.LOCK_EX)
         try:
-            batch.run(ROOT, DATA, state['threadId'], cycle, CLI)
+            desktop_queue.run(ROOT, DATA, state['threadId'], cycle, CLI)
         except Exception as error:
             current = json.loads(path.read_text())
-            if current['status'] == 'waiting_for_chat':
-                current.update(status='needs_attention', error=str(error))
+            if is_unsent(path, current):
+                current.update(status=ATTENTION, error=str(error))
                 atomic(path, current)
-            print('Desktop queue stopped:', error, flush=True)
+            LOGGER.exception('Desktop queue stopped for request %s', path.parent.name)
     return
 
 if __name__=='__main__' and len(sys.argv)>1 and sys.argv[1]=='--worker':
     worker(Path(sys.argv[2]));sys.exit()
 
-TOKEN_PATH=DATA/'token'
-if not TOKEN_PATH.exists():
-    fd=os.open(TOKEN_PATH,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
-    with os.fdopen(fd,'w') as f:f.write(secrets.token_urlsafe(32))
-TOKEN=TOKEN_PATH.read_text().strip()
-LOCK=threading.Lock()
+TOKEN = ''
+
+
+def load_token():
+    path = DATA / 'token'
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        pass
+    else:
+        with os.fdopen(fd, 'w') as output:
+            output.write(secrets.token_urlsafe(32))
+    return path.read_text().strip()
+
 
 def reconcile_desktop_request(path):
-    request=json.loads(path.read_text())
-    jp=path.parent/'ui-cycle.json'
-    if request.get('status')!='needs_attention' or not jp.exists():
+    request = read(path)
+    jp = delivery_path(path)
+    if request.get('status') != ATTENTION or not jp.exists():
         return
-    journal=json.loads(jp.read_text())
-    if not journal.get('queueId'):
-        return
-    tid=request['threadId']
-    with (DATA/('thread-'+tid+'.lock')).open('a') as lock:
-        try: fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        except BlockingIOError: return
-        rows=query('queue_1.sqlite','select id from queued_items where thread_id=? and id=?',(tid,journal['queueId']))
+    tid = request['threadId']
+    with recovery.available(DATA / f'thread-{tid}.lock') as free:
+        if not free:
+            return
+        request, journal = read(path), read(jp)
+        if request.get('status') != ATTENTION or not journal.get('queueId') or journal.get('phase') in TERMINAL_RUNS:
+            return
+        rows = codex_data.queued_items(query, tid, journal['queueId'])
         if rows:
+            if request.get('desktopStatus') == 'queued' and 'queueAbsentSince' not in request:
+                return
             request.pop('queueAbsentSince',None)
             request['desktopStatus']='queued'
             atomic(path,request)
             return
-        matches=set()
-        for row in query('thread_history_1.sqlite',
-                         'select turn_id,item_json from thread_items where thread_id=? and rollout_ordinal>?',
-                         (tid,journal['afterOrdinal'])):
-            item=json.loads(row['item_json'])
-            if item.get('type')=='userMessage' and any(part.get('type')=='text' and part.get('text')==journal['prompt'] for part in item.get('content',[])):
-                matches.add(row['turn_id'])
+        matches = codex_data.matching_turns(query, tid, journal['prompt'], journal['afterOrdinal'])
         if len(matches)>1:
             return
         if matches:
             turn=next(iter(matches))
-            rows=query('thread_history_1.sqlite','select status from thread_turns where thread_id=? and turn_id=?',(tid,turn))
-            request.pop('queueAbsentSince',None)
+            rows = codex_data.turn_status_rows(query, tid, turn)
+            was_absent = request.pop('queueAbsentSince', None) is not None
             if not rows or rows[0]['status']=='inProgress':
-                request['desktopStatus']='running'
-                atomic(path,request)
+                if request.get('desktopStatus') != 'running' or was_absent:
+                    request['desktopStatus'] = 'running'
+                    atomic(path, request)
                 return
             outcome=rows[0]['status']
-            if outcome not in ('completed','failed','interrupted'):
+            if outcome not in codex_data.TURN_FINISHED:
                 return
             phase='completed_group' if outcome=='completed' else 'failed_group'
             journal.update(turnId=turn,turnStatus=outcome)
@@ -264,58 +338,68 @@ def reconcile_desktop_request(path):
         if not backup.exists():atomic(backup,{'request':request,'journal':json.loads(jp.read_text())})
         journal.update(phase=phase,error=None,reconciledAt=time.time())
         request.update(status=phase,error=None,desktopStatus=phase)
-        atomic(jp,journal)
-        atomic(path,request)
+        save_delivery(path, request, journal)
+
+
+RECENT_FINISHED = 10
 
 
 def runs():
-    result=[]
-    cancellation=cancel_service()
-    for p in sorted(DATA.glob('*/request.json'),key=lambda p:p.stat().st_mtime,reverse=True):
+    result = []
+    finished = 0
+    service = cancel_service()
+    for path in sorted(DATA.glob('*/request.json'), key=lambda path: path.stat().st_mtime, reverse=True):
         try:
-            reconcile_desktop_request(p)
-            s=json.loads(p.read_text());j=p.parent/'ui-cycle.json'
-            execution = s.get('action', {}).get('execution')
-            s['executionTarget'] = [execution['model'], execution['effort']] if execution else None
-            if not s.get('chatTitle'):
-                titles=query('state_5.sqlite',"select coalesce(nullif(trim(name),''),'Без названия') as title from threads where id=?",(s['threadId'],))
-                s['chatTitle']=titles[0]['title'] if titles else 'Чат недоступен'
-            if j.exists():
-                journal=json.loads(j.read_text());s['phase']=journal['phase'];s['error']=journal.get('error',s.get('error'))
-                s['executionTarget']=journal.get('target')
-                s['canResume'] = False
-                if journal['phase'] in TERMINAL_RUNS:
-                    s['status']=journal['phase']
-                    s['turnStatus']=journal.get('turnStatus')
-                elif s.get('desktopStatus') in ('queued','running'):
-                    s['phase']='desktop_queued' if s['desktopStatus']=='queued' else 'running'
-                    s['status']=s['phase']
-                    s['error']=None
-            try:
-                if s['status'] not in TERMINAL_RUNS or (p.parent/'cancel.json').exists():
-                    s.update(cancellation.view(s['requestId']))
-            except (OSError,ValueError,KeyError,sqlite3.Error):
-                s['cancelUnavailable']='Состояние отмены пока недоступно'
-            operation=s.get('cancelOperation') or {}
-            if operation.get('status')=='deleted':
-                s.update(status='cancelled',phase='cancelled',error=None,canResume=False)
-            elif operation.get('status')=='stopped':
-                s.update(status='failed_group',phase='failed_group',turnStatus='interrupted',error=None,canResume=False)
-            if s.get('threadId') and (DATA/('thread-'+s['threadId']+'-paused.json')).exists():
-                s['queuePaused']=True
-                s['canResume']=False
-            result.append(s)
-        except (OSError,ValueError,KeyError) as error:
-            result.append({'requestId':p.parent.name,'status':'needs_attention','chatTitle':'Журнал запроса недоступен',
-                'error':'Не удалось прочитать '+str(p)+': '+str(error)})
-
+            state = read(path)
+            journal_path = delivery_path(path)
+            execution = state.get('action', {}).get('execution')
+            state['executionTarget'] = [execution['model'], execution['effort']] if execution else None
+            if journal_path.exists():
+                apply_delivery_view(state, read(journal_path))
+            cancellation_path = path.with_name('cancel.json')
+            if cancellation_path.exists():
+                state['cancelOperation'] = read(cancellation_path)
+                apply_cancellation_view(state)
+            if state['status'] in TERMINAL_RUNS:
+                if finished >= RECENT_FINISHED:
+                    continue
+                finished += 1
+            else:
+                try:
+                    state.update(service.view(state['requestId']))
+                    apply_cancellation_view(state)
+                except (OSError, ValueError, KeyError, sqlite3.Error):
+                    state['cancelUnavailable'] = 'Состояние отмены пока недоступно'
+            if not state.get('chatTitle'):
+                titles = query('state_5.sqlite',
+                    "select coalesce(nullif(trim(name),''),'Без названия') as title from threads where id=?",
+                    (state['threadId'],))
+                state['chatTitle'] = titles[0]['title'] if titles else 'Чат недоступен'
+            if (DATA / f"thread-{state.get('threadId')}-paused.json").exists():
+                state['queuePaused'] = True
+            summary = {key: state[key] for key in (
+                'requestId', 'threadId', 'chatTitle', 'actionId', 'status', 'phase',
+                'error', 'executionTarget', 'turnStatus', 'createdAt', 'cancelOperation',
+                'cancelKind', 'cancelUnavailable', 'queuePaused',
+            ) if key in state}
+            summary['action'] = {'label': state.get('action', {}).get('label', state.get('actionId'))}
+            summary['hasPrompt'] = bool(state.get('prompt'))
+            summary['terminal'] = state['status'] in TERMINAL_RUNS
+            result.append(summary)
+        except DataUnavailable:
+            raise
+        except (OSError, ValueError, KeyError):
+            LOGGER.exception('Cannot read request journal %s', path.parent.name)
+            result.append({'requestId': path.parent.name, 'status': ATTENTION,
+                           'chatTitle': 'Журнал запроса недоступен',
+                           'error': 'Не удалось прочитать журнал на Mac'})
     return result
+
 
 STATE_LOCK=threading.Lock()
 LAST_GOOD=None
 LAST_DATABASE_ERROR=None
 RECOVERY_STOP=threading.Event()
-RECOVERY_CHILDREN={}
 
 
 def panel_state():
@@ -323,7 +407,7 @@ def panel_state():
     with STATE_LOCK:
         try:
             check_databases()
-            snapshot={'apiVersion':2,'chats':recent_chats(),'actions':actions(),'runs':runs(),
+            snapshot={'apiVersion':3,'modes':mode_entries(),'chats':recent_chats(),'actions':actions(),'runs':runs(),
                 'connected':True,'dataReady':True,'readiness':readiness(),'lastUpdatedAt':time.time()}
             LAST_GOOD=snapshot
             if LAST_DATABASE_ERROR:
@@ -335,42 +419,52 @@ def panel_state():
             if detail!=LAST_DATABASE_ERROR:
                 print('Waiting for Codex data: '+json.dumps(detail,ensure_ascii=False),flush=True)
                 LAST_DATABASE_ERROR=detail
-            previous=LAST_GOOD or {'chats':[],'actions':actions(),'runs':[],'lastUpdatedAt':None}
-            return dict(previous,apiVersion=2,connected=True,dataReady=False,
+            previous=LAST_GOOD or {'chats':[],'actions':actions(),'modes':mode_entries(),'runs':[],'lastUpdatedAt':None}
+            return dict(previous,apiVersion=3,connected=True,dataReady=False,
                 dataError=detail,retryAfterSeconds=5,
                 readiness={'ready':False,'code':'codex_data_unavailable',
                     'message':'Панель работает · ждём данные Codex · повтор через 5 с'})
 
 
 def recovery_tick():
-    # Database reads are a prerequisite for interpreting any old delivery log.
-    check_databases()
-    spec=importlib.util.spec_from_file_location('panel_recovery',Path(__file__).resolve().with_name('recovery.py'))
-    recovery=importlib.util.module_from_spec(spec);spec.loader.exec_module(recovery)
     with LOCK:
-        recovery.repair(DATA,atomic)
-        if not readiness()['ready']:return
-        for path in DATA.glob('*/request.json'):
+        reap_workers()
+    check_databases()
+    recovery.repair(DATA, atomic)
+    pending = {}
+    for path, state in desktop_queue.requests(DATA):
+        pending.setdefault(state['threadId'], path)
+        try:
+            reconcile_desktop_request(path)
+        except (OSError, ValueError, KeyError):
+            LOGGER.exception('Cannot reconcile request %s', path.parent.name)
+    if not readiness()['ready']:
+        return
+    with LOCK:
+        for tid, path in pending.items():
             try:
-                state=json.loads(path.read_text());tid=state['threadId']
-                if state['status']!='waiting_for_chat' or (path.parent/'ui-cycle.json').exists():continue
-                if any((DATA/('thread-'+tid+suffix)).exists() for suffix in ('-paused.json','-cancel.json')):continue
-                previous=RECOVERY_CHILDREN.get(str(path))
-                if previous is not None:continue  # One recovery dispatch; unresolved deliveries require explicit retry.
-                with recovery.available(DATA/('thread-'+tid+'.lock')) as tf, recovery.available(path.parent/'worker.lock') as wf:
-                    if not tf or not wf:continue
-                    with (path.parent/'worker.log').open('a') as log:
-                        RECOVERY_CHILDREN[str(path)]=subprocess.Popen([sys.executable,str(Path(__file__).resolve()),'--worker',str(path)],stdout=log,stderr=log)
-            except (OSError,ValueError,KeyError) as error:
-                print('Recovery skipped '+str(path)+': '+str(error),flush=True)
+                # Re-read after repair and competing API commands.
+                schedule(tid, path)
+            except (OSError, ValueError, KeyError):
+                LOGGER.exception('Recovery could not schedule request %s', path.parent.name)
 
 
 def recovery_loop():
     while not RECOVERY_STOP.is_set():
         try:recovery_tick()
         except DataUnavailable:pass  # /api/state reports the specific dependency.
-        except Exception as error:print('Recovery check: '+str(error),flush=True)
+        except Exception:LOGGER.exception('Recovery check failed')
         RECOVERY_STOP.wait(5)
+
+
+def request_uuid(body, key):
+    value = body.get(key)
+    if not isinstance(value, str):
+        raise InvalidRequest(f'Некорректное поле {key}')
+    try:
+        return str(uuid.UUID(value))
+    except ValueError as error:
+        raise InvalidRequest(f'Некорректное поле {key}') from error
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -380,23 +474,27 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status);self.send_header('Content-Type',kind);self.send_header('Cache-Control','no-store')
         self.send_header('X-Content-Type-Options','nosniff');self.send_header('Content-Length',str(len(body)));self.end_headers();self.wfile.write(body)
     def authorized(self):
-        import pairing
-        return (secrets.compare_digest(self.headers.get('Authorization',''),'Bearer '+TOKEN)
+        return (self.has_bearer()
                 or pairing.authorized(DATA, self.headers.get('Cookie','')))
+
+    def has_bearer(self):
+        supplied = self.headers.get('Authorization', '').encode('utf-8')
+        return bool(TOKEN) and secrets.compare_digest(supplied, ('Bearer ' + TOKEN).encode('utf-8'))
 
     def same_origin(self):
         scheme = 'https' if os.environ.get('PANEL_TLS_CERT') else 'http'
         return self.headers.get('Origin') == scheme+'://'+self.headers.get('Host','')
 
     def pair(self):
-        import pairing
         if not os.environ.get('PANEL_TLS_CERT') or not self.same_origin():
             return self.reply(403, {'error':'Сопряжение доступно с HTTPS-страницы панели'})
         try:
             size = int(self.headers.get('Content-Length','0'))
             if not 0 < size < 1024: raise ValueError('Неверный запрос')
-            code = json.loads(self.rfile.read(size)).get('code','')
-            if not isinstance(code,str): raise ValueError('Неверный код')
+            body = json.loads(self.rfile.read(size))
+            if not isinstance(body, dict) or not isinstance(body.get('code'), str):
+                raise ValueError('Неверный код')
+            code = body['code']
             token = pairing.redeem(DATA,code.strip())
             if not token: return self.reply(403,{'error':'Код неверен, истёк или исчерпаны попытки. Выполните mise run pair на Mac.'})
             self.send_response(200)
@@ -408,81 +506,128 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError,TypeError):
             self.reply(400,{'error':'Неверный запрос сопряжения'})
     def do_GET(self):
-        if self.path=='/':return self.reply(200,(ROOT/'src/web/index.html').read_bytes(),'text/html; charset=utf-8')
+        assets = {'/': ('index.html', 'text/html'), '/panel.mjs': ('panel.mjs', 'text/javascript')}
+        if self.path in assets:
+            name, mime = assets[self.path]
+            return self.reply(200, (ROOT / 'src/web' / name).read_bytes(), mime + '; charset=utf-8')
         if not self.authorized():return self.reply(401,{'error':'Введите одноразовый код с Mac'})
         try:
             if self.path=='/api/state':
                 return self.reply(200,panel_state())
+            if self.path.startswith('/api/request/'):
+                request_id = request_uuid({'id': self.path.removeprefix('/api/request/')}, 'id')
+                record = read(DATA / request_id / 'request.json')
+                return self.reply(200, {'prompt': record.get('prompt', '')})
             if self.path.startswith('/api/chat/'):
-                return self.reply(200,chat(str(uuid.UUID(self.path.split('/')[-1]))))
+                return self.reply(200,chat(request_uuid({'id': self.path.split('/')[-1]}, 'id')))
             self.reply(404,{'error':'Не найдено'})
-        except Exception as e:self.reply(503,{'error':str(e)})
+        except (FileNotFoundError, ChatNotFound):
+            self.reply(404, {'error': 'Запрос не найден'})
+        except InvalidRequest as error:
+            self.reply(400, {'error': str(error)})
+        except DataUnavailable as error:
+            self.reply(503, {'error': str(error)})
+        except Exception:
+            LOGGER.exception('GET failed on %s', self.path)
+            self.reply(500, {'error': 'Внутренняя ошибка панели. Проверьте журнал на Mac.'})
     def do_POST(self):
         if self.path=='/api/pair':return self.pair()
-        if not secrets.compare_digest(self.headers.get('Authorization',''),'Bearer '+TOKEN) and not self.same_origin():
+        if not self.has_bearer() and not self.same_origin():
             return self.reply(403,{'error':'Недопустимый источник запроса'})
         if not self.authorized():return self.reply(401,{'error':'Сопрягите браузер с Mac'})
+        tid = rid = None
         try:
-            n=int(self.headers.get('Content-Length','0'))
-            if not 0<n<16384:raise ValueError('Неверный размер запроса')
-            body=json.loads(self.rfile.read(n));tid=str(uuid.UUID(body['threadId']))
+            try:
+                size = int(self.headers.get('Content-Length', '0'))
+                if not 0 < size < 16384:
+                    raise ValueError('out of bounds')
+                body = json.loads(self.rfile.read(size))
+            except ValueError as error:
+                raise InvalidRequest('Некорректный JSON или размер запроса') from error
+            if not isinstance(body, dict):
+                raise InvalidRequest('Ожидался JSON-объект')
+            tid = request_uuid(body, 'threadId')
             check_databases()
+            if self.path == '/api/mode':
+                if not isinstance(body.get('mode'), str) or body['mode'] not in MODE_VALUES:
+                    raise InvalidRequest('Неизвестный режим')
+                chat(tid)
+                change_mode(tid, body['mode'])
+                return self.reply(200, {'ok': True})
+            if self.path == '/api/open':
+                chat(tid)
+                with recovery.available(ROOT / '.local/ui-navigation.lock') as free:
+                    if not free:
+                        raise BlockingIOError('Переключаем настройки Desktop. Повторите через несколько секунд.')
+                    subprocess.run(['/usr/bin/open', 'codex://threads/' + tid], check=True, timeout=10)
+                return self.reply(200, {'ok': True})
+            if self.path == '/api/cancel':
+                chat(tid)
+                rid = request_uuid(body, 'requestId')
+                with LOCK:
+                    try:
+                        operation = cancel_service().submit(rid, tid, body.get('kind'))
+                    except cancellation.CancelConflict as error:
+                        raise RequestConflict(str(error)) from error
+                return self.reply(202, {'requestId': rid, 'operation': operation})
             with LOCK:
                 if self.path=='/api/queue/unpause':
+                    reap_workers()
+                    if tid in WORKERS:
+                        raise BlockingIOError('Дождитесь завершения обработчика очереди')
                     with (DATA/('thread-'+tid+'.lock')).open('a') as lock:
                         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
                         if chat(tid)['status']!='idle' or (DATA/('thread-'+tid+'-cancel.json')).exists():
-                            raise ValueError('Сначала удалите или завершите оставшиеся запросы Desktop.')
+                            raise RequestConflict('Сначала удалите или завершите оставшиеся запросы Desktop.')
                         for request_path in DATA.glob('*/request.json'):
                             request=json.loads(request_path.read_text())
-                            if request['threadId']==tid and request['status']=='waiting_for_chat':
-                                raise ValueError('Сначала очистите ожидающие запросы панели.')
+                            if request['threadId']==tid and request['status']==WAITING:
+                                raise RequestConflict('Сначала очистите ожидающие запросы панели.')
                         (DATA/('thread-'+tid+'-paused.json')).unlink(missing_ok=True)
                     return self.reply(200,{'ok':True})
-                if self.path=='/api/cancel':
-                    chat(tid)
-                    rid=str(uuid.UUID(body['requestId']))
-                    operation=cancel_service().submit(rid,tid,body.get('kind'))
-                    return self.reply(202,{'requestId':rid,'operation':operation})
                 if self.path=='/api/pin':
                     set_pinned(tid,body.get('pinned'))
                     return self.reply(200,{'ok':True})
                 if self.path in ('/api/queue/retry','/api/queue/clear'):
                     chat(tid)
                     return self.reply(200,manage_pending(tid,clear=self.path.endswith('/clear')))
-                if self.path=='/api/mode':
-                    if body.get('mode') not in MODES:
-                        raise ValueError('Неизвестный режим')
-                    chat(tid)
-                    change_mode(tid, body['mode'])
-                    return self.reply(200, {'ok': True})
-                if self.path=='/api/open':
-                    chat(tid)
-                    with (ROOT/'.local/ui-navigation.lock').open('a') as navigation:
-                        try: fcntl.flock(navigation, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                        except BlockingIOError: raise ValueError('Переключаем настройки Desktop. Повторите через несколько секунд.')
-                        subprocess.run(['/usr/bin/open','codex://threads/'+tid],check=True,timeout=10)
-                    return self.reply(200,{'ok':True})
                 if self.path!='/api/run':return self.reply(404,{'error':'Не найдено'})
-                rid=str(uuid.UUID(body['requestId']));path=DATA/rid/'request.json'
+                rid=request_uuid(body, 'requestId');path=DATA/rid/'request.json'
                 if path.exists():
                     old=json.loads(path.read_text())
-                    if old['threadId']!=tid or old['actionId']!=body['actionId']:raise ValueError('requestId уже использован')
+                    if old['threadId']!=tid or old['actionId']!=body.get('actionId'):raise RequestConflict('requestId уже использован')
                     return self.reply(200,{'requestId':rid})
                 c=chat(tid)
                 if (DATA/('thread-'+tid+'-paused.json')).exists():
-                    raise ValueError('Очередь намеренно приостановлена. Удалите оставшиеся запросы или продолжите их в Desktop; автоматический Resume отключён.')
-                a=next(a for a in actions() if a['id']==body['actionId'])
+                    raise RequestConflict('Очередь намеренно приостановлена. Удалите оставшиеся запросы или продолжите их в Desktop; автоматический Resume отключён.')
+                action_id = body.get('actionId')
+                a = next((item for item in actions() if item['id'] == action_id), None)
+                if a is None:
+                    raise InvalidRequest('Неизвестное действие')
                 prompt_path=(ROOT/'config/prompts'/a['prompt']).resolve()
                 if prompt_path.parent!=(ROOT/'config/prompts').resolve():raise ValueError('Недопустимый путь промпта')
-                state={'requestId':rid,'threadId':tid,'chatTitle':c['title'],'actionId':a['id'],'status':'waiting_for_chat','createdAt':time.time(),'prompt':prompt_path.read_text(),'action':a}
+                state={'requestId':rid,'threadId':tid,'chatTitle':c['title'],'actionId':a['id'],'status':WAITING,'createdAt':time.time(),'prompt':prompt_path.read_text(),'action':a}
                 path.parent.mkdir();atomic(path,state)
-                with (path.parent/'worker.log').open('w') as log:
-                    try:subprocess.Popen([sys.executable,str(Path(__file__).resolve()),'--worker',str(path)],stdout=log,stderr=log)
-                    except Exception as e:
-                        state.update(status='needs_attention',error=str(e));atomic(path,state);raise
-                self.reply(202,{'requestId':rid})
-        except Exception as e:self.reply(409,{'error':str(e)})
+                reap_workers()
+                schedule(tid)
+            self.reply(202, {'requestId': rid})
+        except DataUnavailable as error:
+            self.reply(503, {'error': str(error)})
+        except ChatNotFound as error:
+            self.reply(404, {'error': str(error)})
+        except (BlockingIOError, DesktopError, RequestConflict) as error:
+            self.reply(409, {'error': str(error) or 'Desktop занят другой операцией'})
+        except (TimeoutError, subprocess.TimeoutExpired) as error:
+            self.reply(504, {'error': str(error)})
+        except subprocess.CalledProcessError as error:
+            LOGGER.warning('Desktop command failed for chat %s: %s', tid, error.returncode)
+            self.reply(503, {'error': 'Не удалось выполнить команду Desktop'})
+        except InvalidRequest as error:
+            self.reply(400, {'error': str(error)})
+        except Exception:
+            LOGGER.exception('POST failed on %s (chat=%s, request=%s)', self.path, tid, rid)
+            self.reply(500, {'error': 'Внутренняя ошибка панели. Проверьте журнал на Mac.'})
+
 
 def startup_links(host, port):
     if os.environ.get('PANEL_TLS_CERT'):
@@ -513,7 +658,9 @@ def startup_links(host, port):
     return links
 
 if __name__=='__main__':
+    DATA.mkdir(parents=True, exist_ok=True)
     lock=(DATA/'server.lock').open('a');fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+    TOKEN = load_token()
     host=os.environ.get('PANEL_HOST','127.0.0.1');port=int(os.environ.get('PANEL_PORT','8765'))
     server=ThreadingHTTPServer((host,port),Handler)
     if os.environ.get('PANEL_TLS_CERT') or os.environ.get('PANEL_TLS_KEY'):

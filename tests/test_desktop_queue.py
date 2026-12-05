@@ -28,9 +28,9 @@ class DesktopQueueTests(unittest.TestCase):
             if previous:batch.write(data/'thread-thread-manual-mode.json',dict(previous,revision='old'))
             cycle=SimpleNamespace(BASELINE=('gpt-6-astra','medium'))
             def configure(config):
-                cycle.REVIEW=(config['model'],config['effort']);cycle.REVIEW_UI=config['ui']
+                cycle.target=(config['model'],config['effort']);cycle.target_ui=config['ui']
             def choose():
-                current[:]=cycle.REVIEW;events.append(('model',cycle.REVIEW))
+                current[:]=cycle.target;events.append(('model',cycle.target))
             def query(database, sql, args=()):
                 if 'max(rollout_ordinal)' in sql:return [(0,)]
                 if 'queued_items' in sql:return [(key,) for key in native]
@@ -62,7 +62,7 @@ class DesktopQueueTests(unittest.TestCase):
                 if name=='restore':
                     current[:]=[previous['model'],previous['effort']] if previous else cycle.BASELINE;events.append(('restore',))
             cycle.configure_execution=configure;cycle.apply_review=choose
-            cycle.open_test_chat=lambda:events.append(('open',))
+            cycle.open_chat=lambda:events.append(('open',))
             cycle.wait_settings=lambda expected:self.assertEqual(tuple(current),expected)
             cycle.settings=lambda:tuple(current);cycle.query=query
             cycle.find_turn=lambda prompt,after:turns.get(prompt)

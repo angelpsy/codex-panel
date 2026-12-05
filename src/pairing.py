@@ -11,13 +11,20 @@ from http.cookies import SimpleCookie, CookieError
 SESSION_SECONDS = 90 * 86400
 COOKIE = '__Host-panel-session'
 
+def read_state(path):
+    try:
+        return json.loads(path.read_text())
+    except FileNotFoundError:
+        return {'sessions': {}}
+
+
 @contextmanager
 def state_file(directory):
     directory.mkdir(parents=True, exist_ok=True)
     with (directory/'pairing.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         path = directory/'pairing.json'
-        state = json.loads(path.read_text()) if path.exists() else {'sessions': {}}
+        state = read_state(path)
         yield state
         temporary = path.with_suffix('.tmp')
         fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -52,8 +59,9 @@ def authorized(directory, header):
     try:
         cookies = SimpleCookie(header)
         token = cookies[COOKIE].value
-        with state_file(directory) as state:
-            return state['sessions'].get(digest(token), 0) > time.time()
+        # Updates replace the entire file atomically, so readers need no lock.
+        state = read_state(directory / 'pairing.json')
+        return state['sessions'].get(digest(token), 0) > time.time()
     except (KeyError, ValueError, CookieError):
         return False
 

@@ -32,7 +32,7 @@ class ChatStatusTests(unittest.TestCase):
                 return [dict(zip([d[0] for d in cursor.description],row)) for row in cursor]
 
             with patch.object(panel,'query',side_effect=mappings), \
-                 patch.object(cycle,'query',side_effect=tuples), patch.object(cycle,'THREAD','chat'):
+                 patch.object(cycle,'query',side_effect=tuples), patch.object(cycle,'thread_id','chat'):
                 self.assertEqual(panel.chat('chat')['status'], 'busy' if busy else 'idle')
                 if busy:
                     with self.assertRaises(RuntimeError):

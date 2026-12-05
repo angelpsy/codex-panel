@@ -49,6 +49,14 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(json.loads(self.rp.read_text())['status'],'needs_attention')
         j=json.loads(self.jp.read_text());self.assertEqual(j['phase'],'needs_attention');self.assertEqual(j['prompt'],'exact');self.assertEqual(j['queueId'],'q')
 
+    def test_recovers_when_attention_journal_was_written_before_request_summary(self):
+        journal = panel.read(self.jp)
+        journal.update(phase='needs_attention', error='Delivery requires reconciliation')
+        panel.atomic(self.jp, journal)
+        recovery.repair(self.data, panel.atomic)
+        self.assertEqual(panel.read(self.rp)['status'], 'needs_attention')
+        self.assertEqual(panel.read(self.jp), journal)
+
     def test_live_worker_and_deliberate_pause_are_preserved(self):
         pause=self.data/'thread-chat-paused.json';panel.atomic(pause,{'reason':'user stop'})
         with (self.data/'thread-chat.lock').open('a') as lock:
@@ -68,7 +76,7 @@ class RecoveryTests(unittest.TestCase):
 
     def test_pending_requests_wait_for_dependencies_and_are_dispatched_once(self):
         self.jp.unlink();panel.atomic(self.rp,dict(requestId='r',threadId='chat',status='waiting_for_chat'))
-        with patch.object(panel,'DATA',self.data),patch.object(panel,'check_databases'),patch.object(panel,'RECOVERY_CHILDREN',{}), \
+        with patch.object(panel,'DATA',self.data),patch.object(panel,'check_databases'),patch.object(panel,'WORKERS',{}), \
              patch.object(panel,'readiness',return_value={'ready':False}) as health,patch.object(panel.subprocess,'Popen') as spawn:
             panel.recovery_tick();spawn.assert_not_called()
             health.return_value={'ready':True};spawn.return_value.poll.return_value=None
@@ -76,6 +84,7 @@ class RecoveryTests(unittest.TestCase):
 
     def test_damaged_journal_does_not_hide_entire_panel(self):
         self.rp.write_text('{')
-        with patch.object(panel,'DATA',self.data):rows=panel.runs()
+        with patch.object(panel,'DATA',self.data), self.assertLogs(panel.LOGGER):
+            rows=panel.runs()
         self.assertEqual(rows[0]['status'],'needs_attention')
         self.assertIn('Не удалось прочитать',rows[0]['error'])

@@ -17,6 +17,13 @@ class PairingTests(unittest.TestCase):
             self.assertTrue(pairing.authorized(directory,pairing.COOKIE+'='+token))
             self.assertFalse(pairing.authorized(directory,pairing.COOKIE+'=wrong'))
             self.assertNotIn(token,(directory/'pairing.json').read_text())
+    def test_authorizing_a_session_does_not_use_the_write_transaction(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            token = pairing.redeem(directory, pairing.issue(directory))
+            with patch.object(pairing, 'state_file', side_effect=AssertionError('write transaction')):
+                self.assertTrue(pairing.authorized(directory, pairing.COOKIE + '=' + token))
+
     def test_expiry_and_attempt_limit(self):
         with tempfile.TemporaryDirectory() as tmp:
             directory=Path(tmp)

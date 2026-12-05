@@ -6,31 +6,28 @@ import subprocess
 import time
 from contextlib import contextmanager
 
-TERMINAL = {'completed', 'failed_restored', 'cancelled', 'completed_group', 'failed_group'}
+from codex_data import TURN_FINISHED, active_turn, queued_items, turn_status_rows
+from desktop import BASELINE, BASELINE_UI, DEFAULT_EXECUTION
+from request_state import ATTENTION, TERMINAL, WAITING, delivery_path, read, save_delivery, terminal_status, write
 
 
-def read(path):
-    return json.loads(path.read_text())
-
-
-def write(path, data):
-    temp = path.with_suffix('.tmp')
-    temp.write_text(json.dumps(data, ensure_ascii=False, indent=2))
-    temp.replace(path)
-
-
-def requests(data, thread):
+def requests(data, thread=None):
     records = []
     for path in data.glob('*/request.json'):
-        state = read(path)
-        if state['threadId'] != thread:
-            continue
-        journal = path.parent/'ui-cycle.json'
-        if journal.exists() and read(journal).get('phase') in TERMINAL:
-            state['status'] = read(journal)['phase']
-        if state['status'] not in TERMINAL:
-            records.append((path, state))
-    return sorted(records, key=lambda item: (item[1].get('createdAt', item[0].stat().st_ctime), str(item[0])))
+        try:
+            state = read(path)
+            if thread is not None and state['threadId'] != thread:
+                continue
+            journal = delivery_path(path)
+            state['status'] = terminal_status(state, read(journal) if journal.exists() else None)
+            if state['status'] not in TERMINAL:
+                created = state.get('createdAt', path.stat().st_ctime)
+                records.append((created, path, state))
+        except (OSError, ValueError, KeyError):
+            if thread is not None:
+                raise  # A delivery with unreadable evidence must not be bypassed.
+            continue  # Recovery can still inspect the other records.
+    return [(path, state) for _, path, state in sorted(records, key=lambda item: item[:2])]
 
 
 @contextmanager
@@ -42,7 +39,6 @@ def navigation(root):
 
 
 def run(root, data, thread, cycle, cli):
-    cycle.THREAD = thread
     members = []
     completed = []
     pause_path = data / ('thread-' + thread + '-paused.json')
@@ -83,16 +79,14 @@ def run(root, data, thread, cycle, cli):
     def save(member, phase, **values):
         path, state, journal = member
         journal.update(values, phase=phase)
-        state.update(status=phase, error=journal.get('error'))
-        write(path.parent/'ui-cycle.json', journal)
-        write(path, state)
+        save_delivery(path, state, journal)
 
     def active():
-        return bool(cycle.query('thread_history_1.sqlite',
-            "select turn_id from (select turn_id,status from thread_turns where thread_id=? order by rollout_ordinal desc limit 1) where status='inProgress'", (thread,)))
+        return bool(active_turn(cycle.query, thread))
 
     def queued():
-        return {row[0] for row in cycle.query('queue_1.sqlite', 'select id from queued_items where thread_id=?', (thread,))}
+        return {row[0] for row in queued_items(cycle.query, thread)}
+
 
     def append_pending(config):
         known = {str(member[0]) for member in members}
@@ -101,7 +95,7 @@ def run(root, data, thread, cycle, cli):
                 continue
             await_cancellation()
             require_unpaused()
-            if state['status'] != 'waiting_for_chat' or state.get('action', {}).get('execution') != config:
+            if state['status'] != WAITING or state.get('action', {}).get('execution') != config:
                 break
             if (path.parent/'ui-cycle.json').exists():
                 raise RuntimeError('Existing delivery journal requires inspection before sending')
@@ -110,8 +104,8 @@ def run(root, data, thread, cycle, cli):
             marker = '[CP:' + state['requestId'] + ']'
             prompt = marker + '\n' + state['prompt'] + '\n\n[Codex Panel request: ' + state['requestId'] + ']'
             journal = dict(threadId=thread, requestId=state['requestId'], prompt=prompt,
-                           afterOrdinal=after, target=list(cycle.REVIEW), targetUI=cycle.REVIEW_UI,
-                           cancelMarker=marker, batchMode=True, restoreTarget=list(cycle.BASELINE))
+                           afterOrdinal=after, target=list(cycle.target), targetUI=cycle.target_ui,
+                           cancelMarker=marker, batchMode=True, restoreTarget=list(BASELINE))
             member = (path, state, journal)
             members.append(member)
             save(member, 'enqueueing')
@@ -129,20 +123,19 @@ def run(root, data, thread, cycle, cli):
             pending = requests(data, thread)
             if not pending:
                 return
-            if pending[0][1]['status'] != 'waiting_for_chat':
+            if pending[0][1]['status'] != WAITING:
                 return  # An unresolved older delivery must be inspected, never resent.
             config = pending[0][1].get('action', {}).get('execution')
             if config is None:
-                config = {'model': 'gpt-6-astra', 'effort': 'xhigh',
-                          'ui': {'model': 'GPT-6 Astra', 'effort': 'Extra High', 'level': 4}}
+                config = DEFAULT_EXECUTION
                 pending[0][1].setdefault('action', {})['execution'] = config
                 write(pending[0][0], pending[0][1])
             with navigation(root):
                 cycle.configure_execution(effective_config(config))
-                cycle.open_test_chat()
+                cycle.open_chat()
                 if cancel_path.exists(): raise RuntimeError('Cancellation requested during navigation')
                 cycle.apply_review()
-                cycle.wait_settings(cycle.REVIEW)
+                cycle.wait_settings(cycle.target)
             members = []
             deadline = time.monotonic() + 3600
             resumed = set()
@@ -165,15 +158,14 @@ def run(root, data, thread, cycle, cli):
                     turn = cycle.find_turn(journal['prompt'], journal['afterOrdinal'])
                     outcome = None
                     if turn:
-                        rows = cycle.query('thread_history_1.sqlite',
-                            'select status from thread_turns where thread_id=? and turn_id=?', (thread, turn))
+                        rows = turn_status_rows(cycle.query, thread, turn)
                         outcome = rows[0][0] if rows else None
                     if outcome == 'interrupted':
                         write(pause_path, dict(threadId=thread, turnId=turn,
                             reason='Turn interrupted; explicit continuation required', time=time.time()))
                         save(member, 'group_finishing', turnId=turn, turnStatus=outcome)
                         require_unpaused()
-                    if outcome in ('completed', 'failed', 'interrupted'):
+                    if outcome in TURN_FINISHED:
                         if journal.get('turnStatus') != outcome:
                             save(member, 'group_finishing', turnId=turn, turnStatus=outcome)
                     else:
@@ -192,7 +184,7 @@ def run(root, data, thread, cycle, cli):
                 signature = frozenset(queue_ids)
                 if queue_ids and queue_ids <= own_ids and not running and signature not in resumed:
                     with navigation(root):
-                        cycle.open_test_chat()
+                        cycle.open_chat()
                         if not cancel_path.exists() and not active() and queued() == queue_ids:
                             require_unpaused()
                             cycle.preset('resume_queue')
@@ -206,18 +198,18 @@ def run(root, data, thread, cycle, cli):
             completed.extend(members)
             members = []
             pending = requests(data, thread)
-            if pending and pending[0][1]['status'] == 'waiting_for_chat':
+            if pending and pending[0][1]['status'] == WAITING:
                 continue  # Apply the next group's settings, without an intermediate Medium.
             with navigation(root):
-                cycle.open_test_chat()
+                cycle.open_chat()
                 # Recheck after navigation: user messages may have arrived meanwhile.
                 if cancel_path.exists(): raise RuntimeError('Cancellation requested before restoration')
                 if active() or queued():
                     raise RuntimeError('New Desktop activity prevents restoring Medium')
                 verify_settings(config)
                 manual = manual_mode()
-                target = (manual['model'], manual['effort']) if manual else cycle.BASELINE
-                target_ui = manual['ui'] if manual else {'model': 'GPT-6 Astra', 'effort': 'Medium', 'level': 2}
+                target = (manual['model'], manual['effort']) if manual else BASELINE
+                target_ui = manual['ui'] if manual else BASELINE_UI
                 if cycle.settings() != target:
                     cycle.preset('restore', target_ui)
                     cycle.wait_settings(target)
@@ -230,9 +222,9 @@ def run(root, data, thread, cycle, cli):
     except Exception as error:
         if not members and not completed:
             pending = requests(data, thread)
-            if pending and pending[0][1]['status'] == 'waiting_for_chat':
+            if pending and pending[0][1]['status'] == WAITING:
                 path, state = pending[0]
-                state.update(status='needs_attention', error=str(error))
+                state.update(status=ATTENTION, error=str(error))
                 write(path, state)
         for member in members + completed:
             if member[2]['phase']=='cancelled':
@@ -240,5 +232,5 @@ def run(root, data, thread, cycle, cli):
             if member[2].get('turnStatus') in ('completed','failed','interrupted'):
                 save(member, 'completed_group' if member[2]['turnStatus']=='completed' else 'failed_group', restorationError=str(error))
             else:
-                save(member, 'needs_attention', error=str(error), stoppedAtPhase=member[2]['phase'])
+                save(member, ATTENTION, error=str(error), stoppedAtPhase=member[2]['phase'])
         raise

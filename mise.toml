@@ -16,7 +16,7 @@ run = "python3 ./scripts/test-ui-queue-cycle.py"
 
 [tasks.check-ui-cycle]
 description = "Проверить диспетчеризацию без запуска Hammerspoon или управления Desktop"
-run = "python3 -B -m unittest discover -s tests -v"
+run = "PYTHONPATH=src python3 -B -m unittest discover -s tests -v"
 
 [tasks.diagnose-ui-cycle]
 description = "Проверить доставку URL Hammerspoon без управления Desktop"
@@ -41,3 +41,19 @@ run = "python3 -B ./scripts/diagnose-cancel-ui.py"
 [tasks.pair]
 description = "Выдать одноразовый код сопряжения браузера на 5 минут"
 run = "python3 -B ./src/pairing.py"
+
+[tasks.check]
+description = "Запустить все автоматические проверки без управления Desktop"
+depends = ["check-ui-cycle", "check-web", "check-lua"]
+
+[tasks.check-web]
+description = "Проверить модуль веб-панели через Node.js"
+run = 'for test in tests/test_*.js; do node "$test" || exit; done'
+
+[tasks.check-lua]
+description = "Проверить Lua-адаптер с заглушками Hammerspoon"
+run = '''
+for test in tests/test_*.lua; do
+  lua "$PWD/$test" || exit
+done
+'''

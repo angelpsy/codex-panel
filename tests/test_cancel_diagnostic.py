@@ -16,7 +16,7 @@ class DiagnosticTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, \
              patch.object(diagnostic,'ROOT',Path(tmp)), \
              patch.object(diagnostic.batch,'navigation',return_value=nullcontext()), \
-             patch.object(diagnostic.cycle,'open_test_chat') as open_chat, \
+             patch.object(diagnostic.cycle,'open_chat') as open_chat, \
              patch.object(diagnostic.cycle,'preset',return_value={'observation':{'windows':[]}}) as preset, \
              patch.object(Path,'read_text',side_effect=AssertionError('Must not read old test log')), \
              patch('builtins.print'):
@@ -24,5 +24,5 @@ class DiagnosticTests(unittest.TestCase):
             open_chat.assert_called_once()
             preset.assert_called_once()
             self.assertTrue(preset.call_args.args[1]['inspectOnly'])
-            self.assertEqual(preset.call_args.args[1]['threadId'],diagnostic.cycle.THREAD)
+            self.assertEqual(preset.call_args.args[1]['threadId'],diagnostic.cycle.thread_id)
             self.assertTrue((Path(tmp)/'.local/cancel-ui-diagnostic.json').exists())

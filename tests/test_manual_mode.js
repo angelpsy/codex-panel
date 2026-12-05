@@ -1,14 +1,21 @@
-const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
-const html=fs.readFileSync(__dirname+'/../src/web/index.html','utf8');
-const block=html.slice(html.indexOf("    const modes=text("),html.indexOf('    for(const a of state.actions)'));
-const text=()=>({children:[],append(x){this.children.push(x)},setAttribute(){}});
-const ctx=vm.createContext({text,online:true,modeSwitch:false,c:{id:'busy-chat',status:'busy'},content:text(),
- state:{runs:[{threadId:'busy-chat',status:'running'}]}});
-vm.runInContext('(function(){'+block+'})()',ctx);
-assert.equal(ctx.content.children[0].children.length,3);
-assert.ok(ctx.content.children[0].children.every(b=>!b.disabled));
-ctx.modeSwitch=true;ctx.content=text();vm.runInContext('(function(){'+block+'})()',ctx);
-assert.ok(ctx.content.children[0].children.every(b=>b.disabled));
-ctx.modeSwitch=false;ctx.online=false;ctx.content=text();vm.runInContext('(function(){'+block+'})()',ctx);
-assert.ok(ctx.content.children[0].children.every(b=>b.disabled));
-console.log('Mode buttons: busy chat enabled, switching and offline disabled');
+const assert = require('node:assert/strict');
+const {createTestPanel} = require('./panel_fixture');
+
+(async () => {
+ const {panel} = await createTestPanel();
+ const chat = {id:'busy-chat', status:'busy'};
+ const modes = [
+  ['extra', '◆', 'High', 'gpt-6-astra', 'high'],
+  ['medium', '◐', 'Medium', 'gpt-6-astra', 'medium'],
+  ['light', 'ϟ', 'Light', 'gpt-6.2-sol', 'medium'],
+ ];
+ const buttons = () => panel.renderModes(chat, modes).children;
+ assert.equal(buttons().length, 3);
+ assert.ok(buttons().every(button => !button.disabled));
+ panel.ui.modeSwitch = true;
+ assert.ok(buttons().every(button => button.disabled));
+ panel.ui.modeSwitch = false;
+ panel.ui.online = false;
+ assert.ok(buttons().every(button => button.disabled));
+ console.log('Mode buttons: busy chat enabled, switching and offline disabled');
+})().catch(e => {console.error(e); process.exitCode = 1;});

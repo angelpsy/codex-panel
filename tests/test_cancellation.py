@@ -93,11 +93,9 @@ class CancellationTests(unittest.TestCase):
                 with sqlite3.connect(self.home/'thread_history_1.sqlite') as db:db.execute("update thread_turns set status='interrupted'")
             else:
                 with sqlite3.connect(self.home/'queue_1.sqlite') as db:db.execute('delete from queued_items')
-        cycle=SimpleNamespace(open_test_chat=Mock(),preset=preset)
-        fake_spec=SimpleNamespace(loader=SimpleNamespace(exec_module=lambda m:None))
+        cycle=SimpleNamespace(open_chat=Mock(),preset=preset)
         ticks=[0.0]
-        with patch.object(module.importlib.util,'spec_from_file_location',return_value=fake_spec), \
-             patch.object(module.importlib.util,'module_from_spec',return_value=cycle), \
+        with patch.object(module,'DesktopClient',return_value=cycle), \
              patch.object(module.time,'monotonic',side_effect=lambda:ticks[0]), \
              patch.object(module.time,'sleep',side_effect=lambda t:ticks.__setitem__(0,ticks[0]+t)):
             self.service.run(RID)
