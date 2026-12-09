@@ -12,16 +12,16 @@ sys.path.insert(0, str(ROOT / 'backend/src'))
 sys.path.insert(0, str(ROOT / 'scripts'))
 from panel.adapters.outbound.desktop import DesktopClient
 from panel.adapters.outbound import desktop_queue as batch
-from test_chat import TEST_CHAT_ID
+from test_chat import test_chat_id
 from panel.adapters.outbound.request_state import write
 from panel.adapters.outbound.recovery_files import available
 from panel.adapters.outbound.sqlite_store import SQLiteStore
 from panel.bootstrap.settings import Settings
 
-cycle = DesktopClient(TEST_CHAT_ID, root=ROOT)
+cycle = None
 CLI='/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex'
 LOG=ROOT/'.local/cancel-test.json'
-state={'threadId':cycle.thread_id,'startedAt':time.time(),'phase':'preflight'}
+state={}
 
 def checkpoint(phase,**values):
     state.update(values,phase=phase);write(LOG,state);print(phase,flush=True)
@@ -91,6 +91,9 @@ def require_running_ui(marker,turn):
 
 
 def main():
+    global cycle
+    cycle = DesktopClient(test_chat_id(ROOT), root=ROOT)
+    state.update(threadId=cycle.thread_id, startedAt=time.time(), phase='preflight')
     database = SQLiteStore(Settings.local().require_database())
     runtime = database.path.parent / (database.path.name + '.runtime')
     if not runtime.is_dir():
@@ -157,5 +160,6 @@ def confirm_pause():
 if __name__=='__main__':
     try:main()
     except Exception as error:
-        checkpoint('needs_attention',error=str(error))
+        if state:
+            checkpoint('needs_attention',error=str(error))
         raise SystemExit('Stopped: '+str(error)+'\nInspect '+str(LOG)+'. No automatic resend or Resume.')

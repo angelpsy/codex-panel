@@ -37,8 +37,15 @@ local function test(action,options)
     return {start=function()callback(options.guardFails and 1 or 0,options.guardFails and "state changed" or "OK\n","");return true end}
   end},timer={doAfter=function(_,fn)callbacks[#callbacks+1]=fn end},application={get=function()return {isFrontmost=function()return not options.background end}end},
     axuielement={applicationElement=function() scans=scans+1;return {AXFocusedWindow=(options.delayed and scans<3) and {AXChildren={}} or window,setAttributeValue=function()end}end}}
-  local module=assert(loadfile(root.."/integrations/hammerspoon/queue_test.lua","t",setmetatable({hs=fake},{__index=_G})))()
-  module.perform(action,{threadId=options.wrongThread and "wrong" or "e3e18448-3cb9-524b-a4d9-76ee58835acd",marker=marker,
+  local testChat="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+  local fakeIO={open=function(path,mode)
+    assert(path==root.."/.local/test-chat-id" and mode=="r")
+    if options.noConfig then return nil end
+    return {read=function() return options.badConfig and "invalid" or testChat.."\n" end,close=function()end}
+  end}
+  local module=assert(loadfile(root.."/integrations/hammerspoon/queue_test.lua","t",
+     setmetatable({hs=fake,io=fakeIO},{__index=_G})))()
+  module.perform(action,{threadId=options.wrongThread and "wrong" or testChat,marker=marker,
     requestId=rid,operationId=rid,allowTitleGuard=options.titleGuard,title=options.wrongTitle and "Other chat" or "Test chat",guardArgs={root,"data","home",rid,rid},inspectOnly=options.inspectOnly,expiresAt=os.time()+(options.expired and -1 or 15)},function(value,_,observation)phase=value;lastObservation=observation end)
   while #callbacks>0 do table.remove(callbacks,1)() end
   if options.delayed then assert(scans==3) end
@@ -57,7 +64,7 @@ test("test_stop_turn",{success=true})
 test("test_delete_queue",{success=true,inspectOnly=true})
 test("test_delete_queue",{success=true,delayed=true})
 test("test_delete_queue",{transcript=true})
-for _,options in ipairs({{missing=true},{ambiguous=true},{disabled=true},{background=true},{expired=true},{wrongThread=true}})do test("test_delete_queue",options)end
+for _,options in ipairs({{missing=true},{ambiguous=true},{disabled=true},{background=true},{expired=true},{wrongThread=true},{noConfig=true},{badConfig=true}})do test("test_delete_queue",options)end
 test("test_stop_turn",{twoStops=true})
 test("test_delete_queue",{success=true,inspectOnly=true,inputValue="\n",contentLength=0})
 test("test_delete_queue",{success=true,inspectOnly=true,inputValue=" \t\r\n\194\160",contentLength=0})

@@ -7,6 +7,12 @@ spec=importlib.util.spec_from_file_location('cancel_test',Path(__file__).resolve
 module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
 
 class RunningUITests(unittest.TestCase):
+    def setUp(self):
+        cycle = module.DesktopClient('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', root=module.ROOT)
+        fixture = patch.object(module, 'cycle', cycle)
+        fixture.start()
+        self.addCleanup(fixture.stop)
+
     def check(self,window,status='inProgress'):
         with patch.object(module,'turn_status',return_value=status), \
              patch.object(module.cycle,'preset',return_value={'observation':{'windows':[window]}}) as preset, \

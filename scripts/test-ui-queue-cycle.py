@@ -16,19 +16,20 @@ from panel.adapters.outbound.desktop import DesktopClient
 from panel.adapters.outbound.sqlite_store import SQLiteStore
 from panel.bootstrap.settings import Settings
 from panel.modules.execution.domain.state import ATTENTION, TERMINAL, terminal_status
-from test_chat import TEST_CHAT_ID
+from test_chat import test_chat_id
 
 
 def main():
     settings = Settings.local()
+    thread = test_chat_id(settings.root)
     database = SQLiteStore(settings.require_database())
     action = FileCatalog(settings.root).resolve('review-behavior')
     if not action.snapshot.prompt.startswith('Это технический тест очереди Codex Panel. Ревью выполнять не нужно.'):
         raise RuntimeError('The review-behavior action is not configured as a smoke test')
 
-    DesktopClient(TEST_CHAT_ID, root=settings.root, home=settings.codex_home).require_idle()
+    DesktopClient(thread, root=settings.root, home=settings.codex_home).require_idle()
     with database.snapshot() as tx:
-        if tx.chat(TEST_CHAT_ID, 'paused') is not None or tx.pending(TEST_CHAT_ID) or tx.active_session(TEST_CHAT_ID):
+        if tx.chat(thread, 'paused') is not None or tx.pending(thread) or tx.active_session(thread):
             raise RuntimeError('Resolve the existing queue or pause in the dedicated test chat first')
         token = tx.metadata('bearer')
     if not token:
@@ -37,7 +38,7 @@ def main():
     ca = settings.root / '.local/tls/rootCA.pem'
     port = int(os.environ.get('PANEL_PORT', '8765'))
     request_id = str(uuid.uuid4())
-    payload = json.dumps({'threadId': TEST_CHAT_ID, 'requestId': request_id, 'actionId': 'review-behavior'}).encode()
+    payload = json.dumps({'threadId': thread, 'requestId': request_id, 'actionId': 'review-behavior'}).encode()
     request = Request(f'https://127.0.0.1:{port}/api/run', data=payload,
                       headers={'Authorization': f'Bearer {token}', 'Content-Type': 'application/json'})
     print(f'Smoke request: {request_id}', flush=True)
@@ -50,7 +51,7 @@ def main():
             state = tx.request(request_id)
             journal = tx.delivery(request_id)
             status = terminal_status(state['status'], (journal or {}).get('phase')) if state else None
-            active = tx.active_session(TEST_CHAT_ID)
+            active = tx.active_session(thread)
         if status in TERMINAL or status == ATTENTION:
             if status != 'completed':
                 raise RuntimeError(f'Smoke request ended with {status}')

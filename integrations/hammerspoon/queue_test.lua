@@ -1,6 +1,17 @@
 -- Shared targeted queue operations. Production clicks require a read-only guard.
 -- No Resume and no keyboard/coordinate fallback.
 local M = {}
+
+local function configuredTestChat()
+  local source=debug.getinfo(1,"S").source:sub(2)
+  local root=source:match("^(.*)integrations/hammerspoon/[^/]+$")
+  if not root then return nil end
+  local file=io.open(root..".local/test-chat-id","r")
+  if not file then return nil end
+  local value=file:read(128) or ""
+  file:close()
+  return value:match("^%s*(.-)%s*$"):lower()
+end
 function M.perform(action, target, report)
   local production=action=="delete_queue" or action=="stop_turn"
   local attempts, observation = 0, {}
@@ -127,7 +138,9 @@ function M.perform(action, target, report)
         assert(target.marker=="[CP:"..target.requestId.."]" or target.marker=="[Codex Panel request: "..target.requestId.."]","Invalid request marker")
         assert(type(target.title)=="string" and target.title~="","Missing target chat title")
       else
-        assert(target and target.threadId=="e3e18448-3cb9-524b-a4d9-76ee58835acd","Only the dedicated test chat is allowed")
+        local testChat=configuredTestChat()
+        assert(uuid(testChat) and testChat~="00000000-0000-0000-0000-000000000000","Set .local/test-chat-id to the dedicated test chat UUID")
+        assert(target and target.threadId==testChat,"Only the dedicated test chat is allowed")
         assert(type(target.marker)=="string" and target.marker:match("^PANEL_CANCEL_TEST_[%w_%-]+$"),"Missing test marker")
       end
       assert(type(target.expiresAt)=="number" and os.time()<=target.expiresAt,"Test command expired")

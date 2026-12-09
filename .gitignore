@@ -9,3 +9,6 @@ frontend/dist/
 backend/build/
 backend/dist/
 *.egg-info/
+
+# Generated local graph and caches
+/graphify-out/

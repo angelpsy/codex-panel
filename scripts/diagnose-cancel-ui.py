@@ -9,10 +9,10 @@ sys.path.insert(0, str(ROOT / 'backend/src'))
 sys.path.insert(0, str(ROOT / 'scripts'))
 from panel.adapters.outbound.desktop import DesktopClient
 from panel.adapters.outbound import desktop_queue as batch
-from test_chat import TEST_CHAT_ID
+from test_chat import test_chat_id
 
-cycle = DesktopClient(TEST_CHAT_ID, root=ROOT)
 def main():
+    cycle = DesktopClient(test_chat_id(ROOT), root=ROOT)
     (ROOT/'.local').mkdir(parents=True,exist_ok=True)
     with batch.navigation(ROOT):
         cycle.open_chat()
