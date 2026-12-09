@@ -1,0 +1,797 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Codex Panel API v3 payloads",
+  "$defs": {
+    "ThreadCommand": {
+      "type": "object",
+      "required": [
+        "threadId"
+      ],
+      "properties": {
+        "threadId": {
+          "type": "string"
+        }
+      }
+    },
+    "RunCommand": {
+      "type": "object",
+      "required": [
+        "threadId",
+        "requestId",
+        "actionId"
+      ],
+      "properties": {
+        "threadId": {
+          "type": "string"
+        },
+        "requestId": {
+          "type": "string"
+        },
+        "actionId": {
+          "type": "string"
+        }
+      }
+    },
+    "RecheckCommand": {
+      "type": "object",
+      "required": [
+        "threadId",
+        "requestId"
+      ],
+      "properties": {
+        "threadId": {
+          "type": "string"
+        },
+        "requestId": {
+          "type": "string"
+        }
+      }
+    },
+    "Reconciliation": {
+      "type": "object",
+      "required": [
+        "outcome"
+      ],
+      "properties": {
+        "outcome": {
+          "enum": [
+            "unknown",
+            "queued",
+            "running",
+            "completed",
+            "interrupted",
+            "failed",
+            "deleted"
+          ]
+        }
+      }
+    },
+    "CancelCommand": {
+      "type": "object",
+      "required": [
+        "threadId",
+        "requestId",
+        "kind"
+      ],
+      "properties": {
+        "threadId": {
+          "type": "string"
+        },
+        "requestId": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "delete",
+            "stop"
+          ]
+        }
+      }
+    },
+    "SetModeCommand": {
+      "type": "object",
+      "required": [
+        "threadId",
+        "mode"
+      ],
+      "properties": {
+        "threadId": {
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "extra",
+            "medium",
+            "light"
+          ]
+        }
+      }
+    },
+    "SetPinnedCommand": {
+      "type": "object",
+      "required": [
+        "threadId",
+        "pinned"
+      ],
+      "properties": {
+        "threadId": {
+          "type": "string"
+        },
+        "pinned": {
+          "type": "boolean"
+        }
+      }
+    },
+    "PairCommand": {
+      "type": "object",
+      "required": [
+        "code"
+      ],
+      "properties": {
+        "code": {
+          "type": "string"
+        }
+      }
+    },
+    "Acknowledgement": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "ok": {
+          "const": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "Admission": {
+      "type": "object",
+      "required": [
+        "requestId"
+      ],
+      "properties": {
+        "requestId": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Cancellation": {
+      "type": "object",
+      "required": [
+        "requestId",
+        "operation"
+      ],
+      "properties": {
+        "requestId": {
+          "type": "string"
+        },
+        "operation": {
+          "$ref": "#/$defs/Operation"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Operation": {
+      "type": "object",
+      "required": [
+        "threadId",
+        "requestId",
+        "operationId",
+        "kind",
+        "status",
+        "expected",
+        "createdAt"
+      ],
+      "properties": {
+        "threadId": {
+          "type": "string"
+        },
+        "requestId": {
+          "type": "string"
+        },
+        "operationId": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "delete",
+            "stop"
+          ]
+        },
+        "status": {
+          "type": "string"
+        },
+        "expected": {
+          "$ref": "#/$defs/CancellationTarget"
+        },
+        "createdAt": {
+          "type": "number"
+        },
+        "uiTitle": {
+          "type": "string"
+        },
+        "expiresAt": {
+          "type": "number"
+        },
+        "finishedAt": {
+          "type": "number"
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "QueueRetry": {
+      "type": "object",
+      "required": [
+        "started",
+        "message"
+      ],
+      "properties": {
+        "started": {
+          "type": "boolean"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "QueueClear": {
+      "type": "object",
+      "required": [
+        "cancelled"
+      ],
+      "properties": {
+        "cancelled": {
+          "type": "integer"
+        }
+      },
+      "additionalProperties": false
+    },
+    "RequestDetails": {
+      "type": "object",
+      "required": [
+        "prompt"
+      ],
+      "properties": {
+        "prompt": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Error": {
+      "type": "object",
+      "required": [
+        "error"
+      ],
+      "properties": {
+        "error": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Chat": {
+      "type": "object",
+      "required": [
+        "id",
+        "title",
+        "model",
+        "reasoning_effort",
+        "status",
+        "pinned",
+        "queuePaused"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reasoning_effort": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "enum": [
+            "idle",
+            "busy"
+          ]
+        },
+        "pinned": {
+          "type": "boolean"
+        },
+        "queuePaused": {
+          "type": "boolean"
+        }
+      }
+    },
+    "Readiness": {
+      "type": "object",
+      "required": [
+        "ready",
+        "code",
+        "message"
+      ],
+      "properties": {
+        "ready": {
+          "type": "boolean"
+        },
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "checkedAt": {
+          "type": "number"
+        }
+      }
+    },
+    "Action": {
+      "type": "object",
+      "required": [
+        "id",
+        "label",
+        "prompt",
+        "model",
+        "effort",
+        "execution"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "effort": {
+          "type": "string"
+        },
+        "execution": {
+          "type": "object",
+          "required": [
+            "model",
+            "effort",
+            "ui"
+          ],
+          "properties": {
+            "model": {
+              "type": "string"
+            },
+            "effort": {
+              "type": "string"
+            },
+            "ui": {
+              "type": "object",
+              "required": [
+                "model",
+                "effort",
+                "level"
+              ],
+              "properties": {
+                "model": {
+                  "type": "string"
+                },
+                "effort": {
+                  "type": "string"
+                },
+                "level": {
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Run": {
+      "type": "object",
+      "required": [
+        "requestId",
+        "status",
+        "chatTitle"
+      ],
+      "properties": {
+        "requestId": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "chatTitle": {
+          "type": "string"
+        },
+        "threadId": {
+          "type": "string"
+        },
+        "actionId": {
+          "type": "string"
+        },
+        "phase": {
+          "type": "string"
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "executionTarget": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "turnStatus": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "createdAt": {
+          "type": "number"
+        },
+        "cancelOperation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Operation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cancelKind": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cancelUnavailable": {
+          "type": "string"
+        },
+        "queuePaused": {
+          "type": "boolean"
+        },
+        "action": {
+          "type": "object",
+          "required": [
+            "label"
+          ],
+          "properties": {
+            "label": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        },
+        "hasPrompt": {
+          "type": "boolean"
+        },
+        "terminal": {
+          "type": "boolean"
+        }
+      }
+    },
+    "Snapshot": {
+      "type": "object",
+      "required": [
+        "apiVersion",
+        "connected",
+        "dataReady",
+        "lastUpdatedAt",
+        "readiness",
+        "chats",
+        "modes",
+        "actions",
+        "runs"
+      ],
+      "properties": {
+        "apiVersion": {
+          "const": 3
+        },
+        "connected": {
+          "type": "boolean"
+        },
+        "dataReady": {
+          "type": "boolean"
+        },
+        "lastUpdatedAt": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "readiness": {
+          "$ref": "#/$defs/Readiness"
+        },
+        "chats": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Chat"
+          },
+          "maxItems": 5
+        },
+        "modes": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 5,
+            "maxItems": 5
+          }
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Action"
+          }
+        },
+        "runs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Run"
+          }
+        },
+        "dataError": {
+          "type": "object",
+          "required": [
+            "database",
+            "path",
+            "detail"
+          ],
+          "properties": {
+            "database": {
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            },
+            "detail": {
+              "type": "string"
+            }
+          }
+        },
+        "retryAfterSeconds": {
+          "const": 5
+        }
+      },
+      "additionalProperties": false
+    },
+    "CancellationTarget": {
+      "type": "object",
+      "required": [
+        "kind"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "queued",
+            "running",
+            "finished",
+            "absent",
+            "unknown",
+            "unsent"
+          ]
+        },
+        "queueId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "turnId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "turnStatus": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    }
+  },
+  "x-routes": {
+    "GET /api/state": {
+      "responses": {
+        "200": "Snapshot",
+        "401": "Error",
+        "500": "Error"
+      }
+    },
+    "GET /api/chat/{id}": {
+      "responses": {
+        "200": "Chat",
+        "400": "Error",
+        "401": "Error",
+        "404": "Error",
+        "503": "Error",
+        "500": "Error"
+      }
+    },
+    "GET /api/request/{id}": {
+      "responses": {
+        "200": "RequestDetails",
+        "400": "Error",
+        "401": "Error",
+        "404": "Error",
+        "500": "Error"
+      }
+    },
+    "POST /api/pair": {
+      "request": "PairCommand",
+      "responses": {
+        "200": "Acknowledgement",
+        "400": "Error",
+        "403": "Error"
+      }
+    },
+    "POST /api/run": {
+      "request": "RunCommand",
+      "responses": {
+        "200": "Admission",
+        "202": "Admission",
+        "400": "Error",
+        "401": "Error",
+        "403": "Error",
+        "404": "Error",
+        "409": "Error",
+        "500": "Error",
+        "503": "Error",
+        "504": "Error"
+      }
+    },
+    "POST /api/cancel": {
+      "request": "CancelCommand",
+      "responses": {
+        "202": "Cancellation",
+        "400": "Error",
+        "401": "Error",
+        "403": "Error",
+        "404": "Error",
+        "409": "Error",
+        "500": "Error",
+        "503": "Error",
+        "504": "Error"
+      }
+    },
+    "POST /api/request/recheck": {
+      "request": "RecheckCommand",
+      "responses": {
+        "200": "Reconciliation",
+        "400": "Error",
+        "401": "Error",
+        "403": "Error",
+        "404": "Error",
+        "409": "Error",
+        "500": "Error",
+        "503": "Error",
+        "504": "Error"
+      }
+    },
+    "POST /api/open": {
+      "request": "ThreadCommand",
+      "responses": {
+        "200": "Acknowledgement",
+        "400": "Error",
+        "401": "Error",
+        "403": "Error",
+        "404": "Error",
+        "409": "Error",
+        "500": "Error",
+        "503": "Error",
+        "504": "Error"
+      }
+    },
+    "POST /api/mode": {
+      "request": "SetModeCommand",
+      "responses": {
+        "200": "Acknowledgement",
+        "400": "Error",
+        "401": "Error",
+        "403": "Error",
+        "404": "Error",
+        "409": "Error",
+        "500": "Error",
+        "503": "Error",
+        "504": "Error"
+      }
+    },
+    "POST /api/pin": {
+      "request": "SetPinnedCommand",
+      "responses": {
+        "200": "Acknowledgement",
+        "400": "Error",
+        "401": "Error",
+        "403": "Error",
+        "404": "Error",
+        "409": "Error",
+        "500": "Error",
+        "503": "Error",
+        "504": "Error"
+      }
+    },
+    "POST /api/queue/unpause": {
+      "request": "ThreadCommand",
+      "responses": {
+        "200": "Acknowledgement",
+        "400": "Error",
+        "401": "Error",
+        "403": "Error",
+        "404": "Error",
+        "409": "Error",
+        "500": "Error",
+        "503": "Error",
+        "504": "Error"
+      }
+    },
+    "POST /api/queue/retry": {
+      "request": "ThreadCommand",
+      "responses": {
+        "200": "QueueRetry",
+        "400": "Error",
+        "401": "Error",
+        "403": "Error",
+        "404": "Error",
+        "409": "Error",
+        "500": "Error",
+        "503": "Error",
+        "504": "Error"
+      }
+    },
+    "POST /api/queue/clear": {
+      "request": "ThreadCommand",
+      "responses": {
+        "200": "QueueClear",
+        "400": "Error",
+        "401": "Error",
+        "403": "Error",
+        "404": "Error",
+        "409": "Error",
+        "500": "Error",
+        "503": "Error",
+        "504": "Error"
+      }
+    }
+  }
+}

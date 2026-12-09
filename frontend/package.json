@@ -1,0 +1,11 @@
+{
+  "name": "codex-panel-client",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "generate-contract": "node generate-contract.mjs",
+    "check-contract": "node generate-contract.mjs --check",
+    "build": "node build.mjs",
+    "test": "node generate-contract.mjs --check && node --test tests/*.cjs"
+  }
+}

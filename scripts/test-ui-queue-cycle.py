@@ -1,47 +1,68 @@
 #!/usr/bin/env python3
-"""Run the production queue coordinator against the dedicated test chat."""
-import fcntl
+"""Submit a smoke request to the running SQLite panel."""
 import json
+import os
 from pathlib import Path
-import shutil
+import ssl
 import sys
+import time
+from urllib.request import Request, urlopen
 import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT/'src'))
-from desktop import DesktopClient
+sys.path.insert(0, str(ROOT / 'backend/src'))
+from panel.adapters.outbound.admission import FileCatalog
+from panel.adapters.outbound.desktop import DesktopClient
+from panel.adapters.outbound.sqlite_store import SQLiteStore
+from panel.bootstrap.settings import Settings
+from panel.modules.execution.domain.state import ATTENTION, TERMINAL, terminal_status
 from test_chat import TEST_CHAT_ID
-import desktop_queue
 
 
 def main():
-    desktop = DesktopClient(TEST_CHAT_ID, root=ROOT)
-    data = ROOT/'.local/panel'
-    data.mkdir(parents=True, exist_ok=True)
-    with (ROOT/'.local/panel'/('thread-'+desktop.thread_id+'.lock')).open('a') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        desktop.require_idle()
-        if desktop_queue.requests(data, desktop.thread_id):
-            raise RuntimeError('Previous panel request needs attention in .local/panel')
-        if (ROOT/'.local/panel'/('thread-'+desktop.thread_id+'-paused.json')).exists():
-            raise RuntimeError('Test chat is deliberately paused')
-        request_id = str(uuid.uuid4())
-        path = data/request_id/'request.json'
-        path.parent.mkdir()
-        desktop_queue.write(path, {
-            'requestId': request_id, 'threadId': desktop.thread_id,
-            'status': 'waiting_for_chat', 'actionId': 'smoke-test',
-            'chatTitle': 'Codex Panel — проверка подключения',
-            'prompt': 'Технический тест Codex Panel. Ответь кратко: PANEL_SMOKE_OK. Не вызывай инструменты.',
-            'action': {'execution': json.loads((ROOT/'config/execution.json').read_text())}
-        })
-        cli = shutil.which('codex') or '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex'
-        desktop_queue.run(ROOT, data, desktop.thread_id, desktop, cli)
-        state = desktop_queue.read(path)
-        if state['status'] != 'completed':
-            raise RuntimeError('Smoke request did not complete: '+state['status'])
-        print('Production queue cycle completed. Journal: '+str(path.parent))
+    settings = Settings.local()
+    database = SQLiteStore(settings.require_database())
+    action = FileCatalog(settings.root).resolve('review-behavior')
+    if not action.snapshot.prompt.startswith('Это технический тест очереди Codex Panel. Ревью выполнять не нужно.'):
+        raise RuntimeError('The review-behavior action is not configured as a smoke test')
+
+    DesktopClient(TEST_CHAT_ID, root=settings.root, home=settings.codex_home).require_idle()
+    with database.snapshot() as tx:
+        if tx.chat(TEST_CHAT_ID, 'paused') is not None or tx.pending(TEST_CHAT_ID) or tx.active_session(TEST_CHAT_ID):
+            raise RuntimeError('Resolve the existing queue or pause in the dedicated test chat first')
+        token = tx.metadata('bearer')
+    if not token:
+        raise RuntimeError('Start the SQLite panel first')
+
+    ca = settings.root / '.local/tls/rootCA.pem'
+    port = int(os.environ.get('PANEL_PORT', '8765'))
+    request_id = str(uuid.uuid4())
+    payload = json.dumps({'threadId': TEST_CHAT_ID, 'requestId': request_id, 'actionId': 'review-behavior'}).encode()
+    request = Request(f'https://127.0.0.1:{port}/api/run', data=payload,
+                      headers={'Authorization': f'Bearer {token}', 'Content-Type': 'application/json'})
+    print(f'Smoke request: {request_id}', flush=True)
+    with urlopen(request, context=ssl.create_default_context(cafile=str(ca)), timeout=10) as response:
+        if response.status != 202:
+            raise RuntimeError(f'Unexpected admission response: {response.status}')
+    deadline = time.monotonic() + 120
+    while time.monotonic() < deadline:
+        with database.snapshot() as tx:
+            state = tx.request(request_id)
+            journal = tx.delivery(request_id)
+            status = terminal_status(state['status'], (journal or {}).get('phase')) if state else None
+            active = tx.active_session(TEST_CHAT_ID)
+        if status in TERMINAL or status == ATTENTION:
+            if status != 'completed':
+                raise RuntimeError(f'Smoke request ended with {status}')
+            if active is None:
+                print('Production SQLite queue cycle completed.')
+                return
+        time.sleep(1)
+    raise TimeoutError('SQLite cycle not confirmed before the deadline')
 
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    except Exception as error:
+        raise SystemExit(f'Stopped: {error}. Inspect mise run diagnose. No automatic resend.') from error

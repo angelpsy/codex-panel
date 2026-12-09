@@ -5,10 +5,10 @@ import json
 from pathlib import Path
 import time
 ROOT=Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'src'))
+sys.path.insert(0, str(ROOT / 'backend/src'))
 sys.path.insert(0, str(ROOT / 'scripts'))
-from desktop import DesktopClient
-import desktop_queue as batch
+from panel.adapters.outbound.desktop import DesktopClient
+from panel.adapters.outbound import desktop_queue as batch
 from test_chat import TEST_CHAT_ID
 
 cycle = DesktopClient(TEST_CHAT_ID, root=ROOT)

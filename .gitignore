@@ -4,3 +4,8 @@ __pycache__/
 # Local diagnostic output
 *.log
 .DS_Store
+
+frontend/dist/
+backend/build/
+backend/dist/
+*.egg-info/

@@ -66,6 +66,29 @@ local function click(el)
   return true
 end
 
+local function supports(el, action)
+  if not el.actionNames then return false end
+  for _, name in ipairs(el:actionNames() or {}) do
+    if name == action then return true end
+  end
+  return false
+end
+
+local function pressMenuItem(item)
+  if item.AXEnabled == false then return "disabled" end
+  if supports(item, "AXPress") then
+    return item:performAction("AXPress") and "AXPress" or "AXPress rejected"
+  end
+  return click(item) and "click" or "no usable position"
+end
+
+local function powerAction(power, action)
+  for _, child in ipairs(power.AXChildren or {}) do
+    if child.AXRole == "AXSlider" and supports(child, action) then return child end
+  end
+  if supports(power, action) then return power end
+end
+
 local function focusComposer(window)
   local function find(el)
     if el.AXRole == "AXTextArea" and el.AXEnabled ~= false and el.AXEditable ~= false then
@@ -88,9 +111,20 @@ end
 local function preset(model, effort, level, report, capture)
   run = run + 1
   local token, attempts, pressed, seenFrontmost = run, 0, nil, false
+  local powerFocus
+  local menuActions = {}
+  local menuMethod
+  local function pressMenu(action, item)
+    local previous = menuActions[action]
+    if previous and (previous.count >= 3 or attempts - previous.at < 4) then return end
+    menuMethod = pressMenuItem(item)
+    menuActions[action] = {at=attempts, count=previous and previous.count+1 or 1}
+  end
   local function emit(phase, detail, ui)
     local observation = {model=model, effort=effort, attempt=attempts,
-      title=ui and ui.title, level=level, action=pressed}
+      title=ui and ui.title, level=level, observedLevel=ui and ui.level, action=pressed, menuMethod=menuMethod,
+      powerFocused=ui and ui.power and ui.power.AXFocused,
+      powerActions=ui and ui.power and ui.power.actionNames and ui.power:actionNames()}
     print("Codex preset: " .. phase .. " — " .. detail)
     if report then report(phase, detail, observation) end
   end
@@ -134,6 +168,7 @@ local function preset(model, effort, level, report, capture)
       if model == "" then fail("Cannot capture this model's reasoning control before switching"); return end
     end
     local action
+    if not ui.power or ui.level ~= powerFocus then powerFocus = nil end
     if capture and ui.power and ui.level then
       level = ui.level
       hs.eventtap.keyStroke({}, "escape", 0, app)
@@ -141,19 +176,31 @@ local function preset(model, effort, level, report, capture)
       return
     elseif ui.model then
       action = "model"
-      if pressed ~= action then click(ui.model) end
+      pressMenu(action, ui.model)
     elseif ui.power then
       if not ui.level then
         action = "choose"
-        if ui.choose and pressed ~= action then click(ui.choose) end
+        if ui.choose then pressMenu(action, ui.choose) end
       elseif ui.level == level then
         action = "close"
         if pressed ~= action then hs.eventtap.keyStroke({}, "escape", 0, app) end
       else
+        local increase = ui.level < level
+        local axAction = increase and "AXIncrement" or "AXDecrement"
+        local target = powerAction(ui.power, axAction)
         action = "power"..ui.level
         if pressed ~= action then
-          ui.power:setAttributeValue("AXFocused",true)
-          hs.eventtap.keyStroke({}, ui.level < level and "right" or "left", 0, app)
+          if target and target:performAction(axAction) then
+            -- A new level must be observed before another adjustment.
+          elseif not powerFocus then
+            ui.power:setAttributeValue("AXFocused",true)
+            powerFocus = ui.level
+            action = "focus-power"..ui.level
+          elseif ui.power.AXFocused == true or ax.AXFocusedUIElement == ui.power then
+            hs.eventtap.keyStroke({}, increase and "right" or "left", 0, app)
+          else
+            action = "focus-power"..ui.level
+          end
         end
       end
     elseif not capture and ui.title and ui.title:lower() == (model.." "..effort):lower() then
@@ -174,7 +221,10 @@ local function preset(model, effort, level, report, capture)
       emit("running", "UI step: " .. (action or "controls not found"), ui)
     end
     if attempts < 24 then schedule()
-    else fail("Could not confirm " .. model .. " " .. effort .. "; last action: " .. tostring(pressed)) end
+    else
+      emit("failed", "Could not confirm " .. model .. " " .. effort .. "; last action: " .. tostring(pressed), ui)
+      hs.alert.show("Codex: Could not confirm " .. model .. " " .. effort)
+    end
   end
   schedule()
 end
