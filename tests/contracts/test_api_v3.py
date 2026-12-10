@@ -245,6 +245,18 @@ class ApiV3Tests(SQLitePanelTestCase):
         }})
         self.assertTrue(conforms(wire, SCHEMAS['Cancellation']))
 
+    def test_v3_group_outcome_preserves_completed_turn_and_restoration_error(self):
+        self.seed_request(REQUEST, threadId=THREAD, chatTitle='Chat', journal={
+            'phase': 'completed_group', 'turnStatus': 'completed',
+            'restorationError': 'Codex lost focus during preset selection',
+        })
+        with patch.object(self.app.desktop_data, 'check'), patch.object(self.app.chats, 'recent', return_value=[]):
+            status, wire = self.call('/api/state', headers=self.bearer)
+        self.assertEqual(status, 200)
+        self.assertTrue(conforms(wire['runs'][0], SCHEMAS['Run']))
+        self.assertEqual(wire['runs'][0]['turnStatus'], 'completed')
+        self.assertEqual(wire['runs'][0]['error'], 'Codex lost focus during preset selection')
+
     def test_v3_history_omits_old_cli_diagnostics_containing_prompt(self):
         secret = 'SYNTHETIC_PRIVATE_PROMPT'
         for index, old_error in enumerate((f'Queue delivery uncertain: {secret}',

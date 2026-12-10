@@ -1,0 +1,9 @@
+{
+  "model": "gpt-6-luna",
+  "effort": "low",
+  "ui": {
+    "model": "GPT-6 Luna",
+    "effort": "Light",
+    "level": 1
+  }
+}

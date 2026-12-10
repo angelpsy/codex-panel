@@ -82,7 +82,7 @@ def build_components(settings, *, publish_runtime=False):
     reader = CodexReader(settings.codex_home)
     query = lambda db, sql, args=(): reader.query(db, sql, args)
     directory = ChatDirectory(query)
-    catalog = FileCatalog(settings.root)
+    catalog = FileCatalog(settings.root, development=settings.development)
     admission_lock, stop = threading.Lock(), threading.Event()
 
     def desktop_factory(thread):

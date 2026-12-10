@@ -20,7 +20,7 @@
 
 ## Конфигурация и запуск действий
 
-`config/actions.json` задаёт ID, название и файл промпта из `config/prompts/`. `config/execution.json` задаёт общие `model`, `effort` и UI-подписи `ui.model`, `ui.effort`, позицию `ui.level`. Новый запрос сохраняет снимок промпта и настроек; последующее редактирование файлов его не меняет.
+`config/actions.json` задаёт ID, название и файл промпта из `config/prompts/`. `config/execution.json` задаёт общие `model`, `effort` и UI-подписи `ui.model`, `ui.effort`, позицию `ui.level`. Новый запрос сохраняет снимок промпта и настроек. Последующее редактирование файлов его не меняет. В режиме `mise run dev` используются тестовые промпты из `config/dev/prompts/` и профиль из `config/dev/execution.json`. Рабочий запуск использует `config/prompts/` и `config/execution.json`.
 
 Сейчас временно настроены `gpt-6-luna/low` (Luna / Light) и технические промпты. Кнопки ручного режима независимы: Extra — Astra / High, средний — Astra / Medium, Light — GPT-6.2 Sol / Medium. Hammerspoon после смены пресета переводит фокус в composer.
 

@@ -1,5 +1,6 @@
-import {actionStatus, actionRequests, outcomeUnconfirmed} from '../domain/action-status.mjs';
+import {actionStatus, actionRequests, requestProblem} from '../domain/action-status.mjs';
 import {createFullscreen} from '../adapters/browser.mjs';
+import {createRequestDialog} from './request-dialog.mjs';
 
 export function createPanelView({
  document = globalThis.document,
@@ -15,7 +16,7 @@ export function createPanelView({
  let helpChatId = null;
  let generation = 0;
  let openedPrompts = new Set();
- const checking = new Set();
+ const requestDialog=createRequestDialog({document,store,commands,renderPanel:render});
 const $=id=>document.getElementById(id),names={waiting_for_chat:'Ожидает отправки группы в Desktop',desktop_queued:'В очереди Desktop',group_finishing:'Ответ получен · ждём завершения группы',completed_group:'Группа завершена',failed_group:'Группа завершена с ошибкой',opening:'Открываем чат',capturing:'Запоминаем исходные настройки',switching:'Выбираем модель действия',enqueueing:'Отправляем промпт',queued:'Ожидаем запуска в Desktop',turn_finished:'Ответ получен',opening_for_restore:'Открываем чат для возврата',settings_ready:'Extra High уже выбран',settings_preserved:'Extra High сохранён',restoring:'Возвращаем Astra / Medium',completed:'Готово · Astra / Medium восстановлен',failed_restored:'Действие не завершено · Astra / Medium восстановлен',needs_attention:'Требуется внимание',outcome_unknown:'Исход не подтверждён',running:'Выполняется',cancelled:'Удалён из очереди · не выполнялся'};
 function text(tag, value, cls) {
  const element = document.createElement(tag);
@@ -23,47 +24,36 @@ function text(tag, value, cls) {
  if (cls) element.className = cls;
  return element;
 }
-function recheckDisabled(run){
- const state=store.state;
- return checking.has(run.requestId)||state.disconnected||state.login||state.snapshot?.dataReady===false;
-}
-async function recheck(run){
- if(recheckDisabled(run))return;
- const viewGeneration=generation;
- checking.add(run.requestId);
- render();
- try{
-  await commands.recheck(run);
- }finally{
-  if(viewGeneration===generation){
-   checking.delete(run.requestId);
-   render();
-  }
- }
-}
 function renderActionRow(a,c,runs){
- const {active,target,cancelling}=actionRequests(runs);
- const unresolved=active.filter(outcomeUnconfirmed).sort((a,b)=>(a.createdAt||0)-(b.createdAt||0))[0];
+ const problems=requestDialog.problems(runs);
+ const problem=problems[0];
+ const {active,target,cancelling}=actionRequests(runs.filter(run=>!requestProblem(run)||problems.includes(run)));
  const row=text('div','','action-row');row.setAttribute('role','group');row.setAttribute('aria-label',a.label);
  if(active.length||cancelling)row.classList.add('has-activity');
- if(unresolved)row.classList.add('outcome-unconfirmed');
+ if(problem)row.classList.add('outcome-unconfirmed');
  const main=text('button','','action-launch');main.type='button';main.id='action-'+c.id+'-'+a.id;
- main.disabled=unresolved?recheckDisabled(unresolved):!ui.online||ui.modeSwitch;
- main.setAttribute('aria-label',(unresolved?'Проверить исход в Desktop: ':active.length?'Добавить ещё один запрос: ':'Запустить: ')+a.label);
+ main.disabled=!problem&&(!ui.online||ui.modeSwitch);
+ if(problem)main.setAttribute('aria-haspopup','dialog');
+ main.setAttribute('aria-label',(problem?'Разобрать запрос: ':active.length?'Добавить ещё один запрос: ':'Запустить: ')+a.label);
  main.append(text('span',a.label,'action-label'));
  const meta=text('span','','action-meta');meta.setAttribute('aria-live','polite');
  const latest=[...runs].sort((a,b)=>(b.createdAt||0)-(a.createdAt||0))[0];
  const activity=actionStatus(active);
  let caption=activity||a.model+' / '+a.effort;
  if(active.length&&active.every(r=>r.status==='group_finishing'))caption='Ответ получен · завершаем группу';
- if(unresolved)caption=checking.has(unresolved.requestId)?'Проверяем в Desktop…':'Исход не подтверждён · проверить';
+ const issue=requestProblem(problem);
+ if(issue==='unknown')caption='Исход не подтверждён · подробнее';
+ else if(issue==='cancellation')caption='Отмена не подтверждена · подробнее';
+ else if(issue==='restoration')caption='Не удалось вернуть модель · подробнее';
+ else if(problem)caption='Требует внимания · подробнее';
  else if(cancelling)caption=cancelling.cancelOperation.kind==='stop'?'Останавливаем…':'Удаляем из очереди…';
  else if(latest?.status==='cancelled'&&!active.length)caption='Удалён из очереди';
- else if(latest?.cancelOperation?.status==='failed'&&!active.length)caption='Отмена не выполнена · см. журнал';
  else if(latest?.cancelOperation?.status==='stopped'&&!active.length)caption='Остановлен · очередь на паузе';
  if(cancelling||active.some(r=>r.cancelKind==='stop'||r.status==='running'))meta.append(text('span','','spinner'));
  meta.append(text('span',caption,'action-meta-text'));meta.title=caption;
- main.append(meta);main.onclick=()=>unresolved?recheck(unresolved):commands.launch(a.id,c.id);row.append(main);
+ main.append(meta);
+ main.onclick=()=>problem?requestDialog.open(c,a,problem.requestId,main.id):commands.launch(a.id,c.id);
+ row.append(main);
  const cancel=text('button','','action-cancel');cancel.type='button';cancel.id='cancel-action-'+c.id+'-'+a.id;
  if(target){
   const stop=(target.cancelKind||target.cancelOperation?.kind)==='stop';
@@ -157,7 +147,8 @@ function render(){
    const icon=text('span',stale?'?':c.status==='busy'?'':'○',!stale&&c.status==='busy'?'status-icon spinner':'status-icon');icon.setAttribute('role','img');icon.setAttribute('aria-label',stale?'Статус пока неизвестен':c.status==='busy'?'Чат занят':'Свободен');
    const title=text('span',c.title,'chat-title');
    const chatRuns=state.runs.filter(r=>r.threadId===c.id);
-   const status=actionStatus(chatRuns);
+   const problems=requestDialog.problems(chatRuns);
+   const status=actionStatus(chatRuns.filter(run=>!requestProblem(run)||problems.includes(run)));
    const chatProgress=text('small',status||'\u00a0','action-status');chatProgress.title=status;title.append(chatProgress);
    b.append(icon,title);
    b.type='button';
@@ -204,10 +195,12 @@ function render(){
   el.append(text('p',target?'Модель запроса: '+model+' / '+effort:'Модель запроса пока не сохранена'));
   if (r.hasPrompt) el.append(renderPrompt(r.requestId));
   el.append(text('p',r.turnStatus==='interrupted'?'Остановлен в Desktop':names[r.phase||r.status]||r.status));
-  if(outcomeUnconfirmed(r)){
-   const verify=text('button',checking.has(r.requestId)?'Проверяем…':'Проверить в Desktop');
-   verify.type='button';verify.id='recheck-'+r.requestId;verify.disabled=recheckDisabled(r);
-   verify.onclick=()=>recheck(r);el.append(verify);
+  if(r.requestId&&r.threadId&&requestProblem(r)){
+   const review=text('button','Разобрать запрос');
+   review.type='button';review.id='inspect-'+r.requestId;review.setAttribute('aria-haspopup','dialog');
+   review.onclick=()=>requestDialog.open({id:r.threadId,title:r.chatTitle},
+    {id:r.actionId,label:r.action?.label||r.actionId},r.requestId,review.id);
+   el.append(review);
   }
   if(r.error)el.append(text('p',r.error));
   const cancellation=r.cancelOperation;
@@ -219,6 +212,7 @@ function render(){
   $('runs').append(el);
  }
  if(!state.runs.length)$('runs').textContent='Пока нет действий';
+ requestDialog.render();
 }
 function updateScreen(state, update) {
  $('error').textContent = state.error;
@@ -240,6 +234,7 @@ function updateScreen(state, update) {
   }
  }
  if (update !== 'feedback') render();
+ else requestDialog.render();
 }
 function renderPrompt(requestId) {
  const details = text('details', '');
@@ -282,7 +277,6 @@ function syncFullscreen(){
 let cleanup = [];
 function unmount() {
  generation++;
- checking.clear();
  touching=false;
  for (const dispose of cleanup.splice(0)) dispose();
 }
@@ -292,7 +286,8 @@ function listen(target, event, handler) {
 }
 function mount() {
  unmount();
- cleanup.push(store.subscribe(updateScreen));
+ requestDialog.mount();
+ cleanup.push(requestDialog.unmount,store.subscribe(updateScreen));
  if (store.state.snapshot || store.state.disconnected) {
   updateScreen(store.state, store.state.disconnected ? 'connection' : 'snapshot');
  }

@@ -3,7 +3,7 @@
 ASSETS = {
     '/': 'index.html',
     **{f'/{path}': path for path in (
-        'bootstrap.mjs', 'view/panel.mjs', 'domain/action-status.mjs',
+        'bootstrap.mjs', 'view/panel.mjs', 'view/request-dialog.mjs', 'domain/action-status.mjs',
         'application/panel.mjs', 'application/gateway.mjs', 'application/store.mjs',
         'application/synchronizer.mjs', 'adapters/http.mjs', 'adapters/browser.mjs',
     )},

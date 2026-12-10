@@ -45,11 +45,14 @@ def startup_leases(data, legacy):
 
 def main(args):
     settings = Settings.local()
+    if args and args[0] == '--dev':
+        settings = replace(settings, development=True)
+        args = args[1:]
     legacy_data = settings.data
     if args and args[0] == '--worker':
         raise SystemExit('JSON workers are retired. SQLite uses the panel runtime.')
     if args and (len(args) != 2 or args[0] != '--sqlite'):
-        raise SystemExit('Usage: server.py [--sqlite PATH]')
+        raise SystemExit('Usage: server.py [--dev] [--sqlite PATH]')
     database = Path(args[1]).resolve() if args else settings.require_database()
     if settings.data.resolve() in database.parents:
         raise SystemExit('SQLite requires a separate data directory')
@@ -89,6 +92,8 @@ def main(args):
             if os.environ.get('PANEL_TLS_CERT') or os.environ.get('PANEL_TLS_KEY'):
                 tls = context(os.environ['PANEL_TLS_CERT'], os.environ['PANEL_TLS_KEY'])
                 server.socket = tls.wrap_socket(server.socket, server_side=True)
+            if settings.development:
+                print('Dev: тестовые промпты', flush=True)
             links = startup_links(host, port, token, os.environ)
             for label, url in links:
                 print(f'{label}: {url}', flush=True)

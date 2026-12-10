@@ -8,11 +8,13 @@ from panel.modules.shared.errors import InvalidRequest
 from panel.modules.shared.profile import ExecutionProfile
 
 class FileCatalog:
-    def __init__(self, root):
-        self.root = root
+    def __init__(self, root, *, development=False):
+        self.config = root / 'config'
+        self.development = development
+        self.settings = self.config / 'dev' if development else self.config
 
     def _config_paths(self):
-        return self.root / 'config/execution.json', self.root / 'config/actions.json'
+        return self.settings / 'execution.json', self.config / 'actions.json'
 
     @staticmethod
     def _signature(path):
@@ -29,11 +31,14 @@ class FileCatalog:
         ids = [action['id'] for action in definitions]
         if any(not isinstance(key, str) or not key.strip() for key in ids) or len(ids) != len(set(ids)):
             raise ValueError('Недопустимые или повторяющиеся ID действий')
+        if self.development:
+            definitions = [dict(action, label='Тест · ' + action['label'], prompt='test-' + action['prompt'])
+                           for action in definitions]
         return [dict(action, model=execution['model'], effort=execution['effort'], execution=execution)
                 for action in definitions]
 
     def _prompt_path(self, action):
-        directory = (self.root / 'config/prompts').resolve()
+        directory = (self.settings / 'prompts').resolve()
         path = (directory / action['prompt']).resolve()
         if path.parent != directory:
             raise ValueError('Недопустимый путь промпта')

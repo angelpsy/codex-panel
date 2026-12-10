@@ -51,6 +51,27 @@ header{display:flex;align-items:center;justify-content:space-between;gap:12px}#f
 #login input:focus-visible {outline:2px solid #79baff;outline-offset:2px}
 #login button {margin:20px 0 0;text-align:center;background:#294861;border-color:#527c9b;font-weight:600}
 @media(max-width:360px) {#login {padding:20px}}
+#request-dialog{box-sizing:border-box;width:min(450px,calc(100% - 32px));max-width:none;max-height:82vh;max-height:82dvh;padding:20px;border:1px solid #648096;border-radius:18px;background:#192532;color:#e7eef7;overflow:auto;overscroll-behavior:contain;box-shadow:0 16px 48px #0009}
+#request-dialog::backdrop{background:#080f18c7}
+#request-dialog .request-heading{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin:0 0 12px}
+#request-dialog h2{margin:0 0 4px;font-size:20px}
+#request-dialog p{line-height:1.5;margin:8px 0}
+#request-dialog #request-dialog-chat{margin:0;font-size:14px;overflow-wrap:anywhere}
+#request-dialog-close{flex:0 0 44px;width:44px;min-height:44px;padding:0;margin:0;text-align:center;font-size:21px}
+#request-dialog-picker-label{font-size:14px;margin:14px 0}
+#request-dialog-picker-label:not([hidden]){display:block}
+#request-dialog-picker{box-sizing:border-box;width:100%;font:inherit;min-height:44px;margin:6px 0 0;padding:8px;border:1px solid #526579;border-radius:9px;background:#203346;color:inherit}
+#request-dialog .request-issue{color:#f0d29a}
+#request-dialog .request-facts{display:grid;grid-template-columns:auto minmax(0,1fr);gap:7px 12px;font-size:14px;margin:14px 0}
+#request-dialog dt{color:#9eaebf}#request-dialog dd{margin:0;overflow-wrap:anywhere}
+#request-dialog details{border-top:1px solid #354657;font-size:14px;overflow-wrap:anywhere}
+#request-dialog .request-id{font-family:monospace;font-size:12px}
+#request-dialog .request-feedback{color:#f0d29a;font-size:14px}
+#request-dialog .request-feedback:empty{display:none}
+#request-dialog .request-buttons{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;margin-top:10px}
+#request-dialog .request-buttons button{min-height:44px;margin:0;padding:10px 12px;font-size:14px}
+#request-dialog-recheck{background:#294861;border-color:#527c9b}
+#request-dialog-updated:not(:empty){display:block;margin-top:10px}
 </style>
 <header><div id="connection" role="status">◌ Проверяем соединение…</div><button id="fullscreen" type="button" aria-label="На весь экран" title="На весь экран" aria-pressed="false">⛶</button></header>
 <div id="login" hidden>
@@ -60,4 +81,22 @@ header{display:flex;align-items:center;justify-content:space-between;gap:12px}#f
  <button id="connect" type="button">Подключиться</button>
 </div>
 <p id="error" role="alert"></p><main><section aria-label="Чаты"><div id="chats"></div></section><section><h2>Выполнение</h2><div id="runs" class="muted">Пока нет действий</div></section></main><footer>Обновление каждые 5 секунд. Во время переключения настроек оставьте Desktop свободным.</footer>
+<dialog id="request-dialog" aria-labelledby="request-dialog-title">
+ <div class="request-heading">
+  <div><h2 id="request-dialog-title">Запрос</h2><p id="request-dialog-chat" class="muted"></p></div>
+  <button id="request-dialog-close" type="button" aria-label="Закрыть" autofocus>×</button>
+ </div>
+ <label id="request-dialog-picker-label" hidden>Запрос
+  <select id="request-dialog-picker"></select>
+ </label>
+ <div id="request-dialog-details"></div>
+ <small id="request-dialog-updated"></small>
+ <p id="request-dialog-feedback" class="request-feedback" role="status"></p>
+ <div class="request-buttons">
+  <button id="request-dialog-recheck" type="button" hidden>Проверить в Desktop</button>
+  <button id="request-dialog-cancel" type="button" hidden>Отменить этот запрос</button>
+  <button id="request-dialog-open" type="button">Открыть чат на Mac</button>
+  <button id="request-dialog-review" type="button" hidden>Скрыть отметку</button>
+ </div>
+</dialog>
 <script type="module" src="./bootstrap.mjs"></script></html>

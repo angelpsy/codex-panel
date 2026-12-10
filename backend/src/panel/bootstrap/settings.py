@@ -19,6 +19,7 @@ class Settings:
     codex_home: Path
     cli: str
     database: Optional[Path] = None
+    development: bool = False
 
     @classmethod
     def local(cls):

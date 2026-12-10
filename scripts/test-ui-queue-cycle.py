@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Submit a smoke request to the running SQLite panel."""
+"""Submit a smoke request to the running local dev panel."""
 import json
 import os
 from pathlib import Path
-import ssl
 import sys
 import time
+from urllib.error import URLError
 from urllib.request import Request, urlopen
 import uuid
 
@@ -23,26 +23,38 @@ def main():
     settings = Settings.local()
     thread = test_chat_id(settings.root)
     database = SQLiteStore(settings.require_database())
-    action = FileCatalog(settings.root).resolve('review-behavior')
+    catalog = FileCatalog(settings.root, development=True)
+    action = catalog.resolve('review-behavior')
     if not action.snapshot.prompt.startswith('Это технический тест очереди Codex Panel. Ревью выполнять не нужно.'):
         raise RuntimeError('The review-behavior action is not configured as a smoke test')
 
     DesktopClient(thread, root=settings.root, home=settings.codex_home).require_idle()
     with database.snapshot() as tx:
-        if tx.chat(thread, 'paused') is not None or tx.pending(thread) or tx.active_session(thread):
+        if (tx.chat(thread, 'paused') is not None or tx.pending(thread, for_execution=True)
+                or tx.active_session(thread)):
             raise RuntimeError('Resolve the existing queue or pause in the dedicated test chat first')
         token = tx.metadata('bearer')
     if not token:
         raise RuntimeError('Start the SQLite panel first')
 
-    ca = settings.root / '.local/tls/rootCA.pem'
-    port = int(os.environ.get('PANEL_PORT', '8765'))
+    origin = 'http://127.0.0.1:' + str(int(os.environ.get('PANEL_PORT', '8765')))
+    headers = {'Authorization': f'Bearer {token}'}
+    try:
+        with urlopen(Request(origin + '/api/state', headers=headers), timeout=10) as response:
+            snapshot = json.load(response)
+    except URLError as error:
+        raise RuntimeError('Start the local HTTP panel via mise run dev before the smoke test') from error
+    expected_prompt = action.binding.fields['prompt']
+    active_prompt = next((entry.get('prompt') for entry in snapshot.get('actions', [])
+                          if entry.get('id') == 'review-behavior'), None)
+    if snapshot.get('apiVersion') != 3 or active_prompt != expected_prompt:
+        raise RuntimeError('The active panel is not using the dev action catalog. Start it with mise run dev')
     request_id = str(uuid.uuid4())
     payload = json.dumps({'threadId': thread, 'requestId': request_id, 'actionId': 'review-behavior'}).encode()
-    request = Request(f'https://127.0.0.1:{port}/api/run', data=payload,
-                      headers={'Authorization': f'Bearer {token}', 'Content-Type': 'application/json'})
+    request = Request(origin + '/api/run', data=payload,
+                      headers={**headers, 'Content-Type': 'application/json'})
     print(f'Smoke request: {request_id}', flush=True)
-    with urlopen(request, context=ssl.create_default_context(cafile=str(ca)), timeout=10) as response:
+    with urlopen(request, timeout=10) as response:
         if response.status != 202:
             raise RuntimeError(f'Unexpected admission response: {response.status}')
     deadline = time.monotonic() + 120
@@ -56,7 +68,7 @@ def main():
             if status != 'completed':
                 raise RuntimeError(f'Smoke request ended with {status}')
             if active is None:
-                print('Production SQLite queue cycle completed.')
+                print('Dev SQLite queue cycle completed.')
                 return
         time.sleep(1)
     raise TimeoutError('SQLite cycle not confirmed before the deadline')

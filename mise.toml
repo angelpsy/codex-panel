@@ -27,8 +27,8 @@ description = "Запустить HTTPS-панель через mkcert для Ma
 run = "python3 -B ./scripts/start-panel.py"
 
 [tasks.dev]
-description = "Запустить веб-панель для разработки"
-run = "python3 -B ./src/server.py"
+description = "Запустить локальную веб-панель с тестовыми промптами"
+run = "python3 -B ./src/server.py --dev"
 
 [tasks.test-ui-cancel]
 description = "Ручной тест удаления и Stop на Luna; оставляет очередь приостановленной"

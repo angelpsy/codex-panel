@@ -64,6 +64,8 @@ def apply_delivery_view(state, journal):
     status = terminal_status(state['status'], journal.get('phase'))
     if status in TERMINAL_RUNS:
         state.update(status=status, turnStatus=journal.get('turnStatus'))
+        if status in ('completed_group', 'failed_group') and journal.get('restorationError'):
+            state['error'] = journal['restorationError']
     elif state.get('desktopStatus') in ('queued', 'running'):
         status = 'desktop_queued' if state['desktopStatus'] == 'queued' else 'running'
         state.update(status=status, phase=status, error=None)

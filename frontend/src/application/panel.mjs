@@ -52,8 +52,9 @@ export function createPanelApplication({gateway, credentials, store = createPane
   launch: (actionId, threadId) => command(() => actions.launch(actionId, threadId), {
    onError:error => store.commandError(error, ' · При повторе используется тот же запрос.'),
   }),
-  cancel: target => command(() => gateway.cancelAction(target)),
+  cancel: target => command(() => gateway.cancelAction(target), {refreshOnError:true}),
   recheck: target => command(() => gateway.recheckAction(target), {
+   refreshOnError:true,
    success:result => store.setError(result?.outcome === 'unknown' ? 'Desktop пока не подтвердил исход запроса.' : ''),
   }),
   open: threadId => command(() => gateway.openChat(threadId), {refresh:false, success:() => {}}),

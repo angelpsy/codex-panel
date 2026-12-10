@@ -28,7 +28,7 @@ const run=(id,kind,time,status)=>({requestId:id,threadId:'chat',actionId:'qualit
  assert.match(row.children[0].children[1].children[0].textContent,/Исход не подтверждён/);
  const before=calls.length;
  await row.children[0].onclick();
- assert.deepEqual(calls.slice(before), [['/api/request/recheck',{requestId:'unknown', threadId:'chat'}]]);
+ assert.deepEqual(calls.slice(before), []);
  const nativeRemoved={...run('removed',null,6,'cancelled'),phase:'cancelled',terminal:true};
  row=ctx.renderActionRow(action,chat,[nativeRemoved]);
  assert.equal(row.children[0].children[1].children[0].textContent,'Удалён из очереди');

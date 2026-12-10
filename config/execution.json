@@ -1,9 +1,9 @@
 {
-  "model": "gpt-6-luna",
-  "effort": "low",
+  "model": "gpt-6-astra",
+  "effort": "xhigh",
   "ui": {
-    "model": "GPT-6 Luna",
-    "effort": "Light",
-    "level": 1
+    "model": "GPT-6 Astra",
+    "effort": "Extra High",
+    "level": 4
   }
 }

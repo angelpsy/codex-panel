@@ -61,6 +61,35 @@ class ModuleContractTests(unittest.TestCase):
             self.assertEqual(result.snapshot.prompt, 'review prompt')
             self.assertEqual(result.snapshot.content_digest, catalog.resolve('review').snapshot.content_digest)
 
+    def test_dev_catalog_keeps_all_sleep_prompts_separate_from_normal_reviews(self):
+        import json
+
+        from panel.adapters.outbound.admission import FileCatalog
+        from panel.bootstrap.settings import Settings
+
+        root = Settings.local().root
+        production = FileCatalog(root)
+        development = FileCatalog(root, development=True)
+        profiles = [json.loads((root / path).read_text())
+                    for path in ('config/execution.json', 'config/dev/execution.json')]
+        checks = (
+            ('review-behavior', '$behavior-review', 10000),
+            ('review-quality', '$quality-review', 20000),
+            ('review-figma', 'фреймы Figma', 30000),
+        )
+        for action, instruction, delay in checks:
+            with self.subTest(action=action):
+                normal = production.resolve(action)
+                test = development.resolve(action)
+                self.assertIn(instruction, normal.snapshot.prompt)
+                self.assertIn(f'duration_ms={delay}', test.snapshot.prompt)
+                self.assertNotIn('clock.sleep', normal.snapshot.prompt)
+                for result, profile in zip((normal, test), profiles):
+                    self.assertEqual(result.snapshot.profile.settings, (profile['model'], profile['effort']))
+                self.assertEqual(test.binding.fields['prompt'], f'test-{action}.md')
+                self.assertTrue(test.binding.fields['label'].startswith('Тест · '))
+                self.assertEqual(normal.snapshot.action_id, test.snapshot.action_id)
+
     def test_public_modules_import_without_host_infrastructure(self):
         script = '''
 import sys
