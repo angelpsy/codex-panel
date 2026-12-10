@@ -23,6 +23,7 @@ class ActionRequest:
     snapshot: ActionSnapshot
     status: str
     created_at: Optional[float] = None
+    change_model: bool = True
 
 
 @dataclass(frozen=True)
@@ -104,6 +105,7 @@ class ProfileSelection:
     profile: Optional[ExecutionProfile]
     # Opaque compatibility data participates in equality to preserve old grouping.
     compatibility: object
+    change_model: bool = True
 
     def __bool__(self):
         return self.profile is not None or bool(self.compatibility)
@@ -150,6 +152,7 @@ class QueueSession:
     cancellation_deadline: Optional[float] = None
     profile_intent: Optional[Union[ApplicationIntent, RestorationIntent]] = None
     effect_generation: Optional[int] = None
+    restore_required: bool = True
 
     def prepare_delivery(self, key):
         if self.phase != SessionPhase.FEED or key in self.members:

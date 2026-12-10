@@ -7,11 +7,11 @@ function makeId(){let b=crypto.getRandomValues(new Uint8Array(16));b[6]=(b[6]&15
 export function createCommands(gateway, newId = makeId) {
  const pending = new Map();
  return {
-  async launch(actionId, threadId) {
-   const key = threadId + '/' + actionId;
+  async launch(actionId, threadId, changeModel = true) {
+   const key = threadId + '/' + actionId + '/' + changeModel;
    const previous = pending.get(key);
    if (previous?.sending) return false;
-   const body = previous?.body ?? {threadId, actionId, requestId:newId()};
+   const body = previous?.body ?? {threadId, actionId, requestId:newId(), ...(changeModel ? {} : {changeModel:false})};
    pending.set(key, {body, sending:true});
    try {
     await gateway.submitAction(body);
@@ -49,7 +49,7 @@ export function createPanelApplication({gateway, credentials, store = createPane
   }
  }
  const commands = {
-  launch: (actionId, threadId) => command(() => actions.launch(actionId, threadId), {
+  launch: (actionId, threadId, changeModel = true) => command(() => actions.launch(actionId, threadId, changeModel), {
    onError:error => store.commandError(error, ' · При повторе используется тот же запрос.'),
   }),
   cancel: target => command(() => gateway.cancelAction(target), {refreshOnError:true}),

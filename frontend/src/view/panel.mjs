@@ -31,7 +31,12 @@ function renderActionRow(a,c,runs){
  const row=text('div','','action-row');row.setAttribute('role','group');row.setAttribute('aria-label',a.label);
  if(active.length||cancelling)row.classList.add('has-activity');
  if(problem)row.classList.add('outcome-unconfirmed');
- const main=text('button','','action-launch');main.type='button';main.id='action-'+c.id+'-'+a.id;
+ const main=text('div','','action-launch');main.id='action-'+c.id+'-'+a.id;
+ const openProblem=(event,returnFocus=main.id+'-preset')=>{
+  event?.stopPropagation();
+  requestDialog.open(c,a,problem.requestId,returnFocus);
+ };
+ if(problem)row.onclick=event=>openProblem(event);
  main.disabled=!problem&&(!ui.online||ui.modeSwitch);
  if(problem)main.setAttribute('aria-haspopup','dialog');
  main.setAttribute('aria-label',(problem?'Разобрать запрос: ':active.length?'Добавить ещё один запрос: ':'Запустить: ')+a.label);
@@ -52,10 +57,26 @@ function renderActionRow(a,c,runs){
  if(cancelling||active.some(r=>r.cancelKind==='stop'||r.status==='running'))meta.append(text('span','','spinner'));
  meta.append(text('span',caption,'action-meta-text'));meta.title=caption;
  main.append(meta);
- main.onclick=()=>problem?requestDialog.open(c,a,problem.requestId,main.id):commands.launch(a.id,c.id);
+ const zones=text('div','','action-zones');
+ for(const changeModel of [true,false]){
+  const label=changeModel?'Со сменой модели':'Текущая модель';
+  const button=text('button',label,'action-zone');button.type='button';
+  button.id=main.id+(changeModel?'-preset':'-current');
+  button.disabled=main.disabled;
+  button.title=problem?'Показать сведения о запросе':label;
+  button.setAttribute('aria-label',(problem?'Разобрать запрос: ':label+': ')+a.label);
+  if(problem)button.setAttribute('aria-haspopup','dialog');
+  button.onclick=event=>problem?openProblem(event,button.id):commands.launch(a.id,c.id,changeModel);
+  zones.append(button);
+ }
+ main.append(zones);
  row.append(main);
  const cancel=text('button','','action-cancel');cancel.type='button';cancel.id='cancel-action-'+c.id+'-'+a.id;
- if(target){
+ if(problem){
+  cancel.textContent='?';cancel.title='Показать сведения о запросе';
+  cancel.setAttribute('aria-label',cancel.title+': '+a.label);cancel.setAttribute('aria-haspopup','dialog');
+  cancel.onclick=event=>openProblem(event,cancel.id);
+ }else if(target){
   const stop=(target.cancelKind||target.cancelOperation?.kind)==='stop';
   const label=(stop?'Остановить текущий запрос: ':'Удалить ближайший запрос из очереди: ')+a.label;
   cancel.title=label;cancel.setAttribute('aria-label',label);
@@ -192,7 +213,7 @@ function render(){
   const target=r.executionTarget;
   const model=target?.[0]==='gpt-6-astra'?'Astra':target?.[0];
   const effort=({xhigh:'Extra High',medium:'Medium',high:'High',low:'Low'})[target?.[1]]||target?.[1];
-  el.append(text('p',target?'Модель запроса: '+model+' / '+effort:'Модель запроса пока не сохранена'));
+  el.append(text('p',r.changeModel===false?'Без смены модели · текущие настройки Desktop':target?'Модель запроса: '+model+' / '+effort:'Модель запроса пока не сохранена'));
   if (r.hasPrompt) el.append(renderPrompt(r.requestId));
   el.append(text('p',r.turnStatus==='interrupted'?'Остановлен в Desktop':names[r.phase||r.status]||r.status));
   if(r.requestId&&r.threadId&&requestProblem(r)){

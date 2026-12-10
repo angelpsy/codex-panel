@@ -4,7 +4,7 @@ from enum import Enum
 from typing import Optional
 
 from panel.modules.shared.interrupts import RuntimeStopping
-from panel.modules.execution.application.execution_ports import DeliveryConfirmed, DesktopControl, DesktopObservation, MessageDelivery
+from panel.modules.execution.application.execution_ports import DeliveryConfirmed, DesktopControl, DesktopObservation, MessageDelivery, PreparedProfile
 from panel.modules.execution.application.storage import EffectKind, QueueEffect, ReplacedEffectSession, StaleExternalEffect
 from panel.modules.execution.application.step_store import DeliveryEvidence, QueueSession, StepStore
 from panel.modules.execution.domain.execution import BASELINE, TURN_FINISHED, ChatRef, ExecutionSession, PauseState, ApplicationIntent, RestorationIntent, SessionPhase, DeliveryPhase
@@ -55,7 +55,7 @@ class QueueCoordinator:
             pending = self.store.pending()
             if not pending or pending[0].status != WAITING:
                 return QueueAdvance(StepDisposition.SETTLED)
-            self.store.commit(QueueSession(anchor, self.store.manual_mode()))
+            self.store.commit(QueueSession(anchor, self.store.manual_mode(), restore_required=False))
             return QueueAdvance(StepDisposition.READY)
         if session.not_before > self.clock.time():
             return QueueAdvance(StepDisposition.WAIT, not_before=session.not_before)
@@ -100,6 +100,8 @@ class QueueCoordinator:
         return ExecutionSession(session.initial_manual).effective(session.config, manual)
 
     def verify_settings(self, session, manual):
+        if not session.config.change_model:
+            return session.config
         effective = self.effective(session, manual)
         if self.observer.profile(self.thread) != effective.nominal_profile:
             raise RuntimeError('Chat model changed outside the panel during Desktop queue execution')
@@ -122,6 +124,9 @@ class QueueCoordinator:
             self.store.store_profile(entry.key, config)
 
         session = replace(session, config=config, members=(), resumed=(), missing_since={})
+        if not config.change_model:
+            self.application_confirmed(session)
+            return
         with self.navigation():
             context = self.store.effect_context()
             effect = QueueEffect(EffectKind.APPLY_PROFILE, context)
@@ -132,7 +137,7 @@ class QueueCoordinator:
             if self.store.cancelling():
                 raise RuntimeError('Cancellation requested during navigation')
             session = self.store.commit(
-                replace(session, phase=SessionPhase.APPLYING, profile_intent=ApplicationIntent(effective)),
+                replace(session, phase=SessionPhase.APPLYING, profile_intent=ApplicationIntent(effective), restore_required=True),
                 effect=effect,
             )
             self.check_effect(session, effect)
@@ -155,7 +160,8 @@ class QueueCoordinator:
         with self.navigation():
             context = self.store.effect_context()
             effective = self.verify_settings(session, context.manual)
-            prepared = self.control.prepare_profile(effective)
+            prepared = (self.control.prepare_profile(effective) if session.config.change_model
+                        else PreparedProfile(self.observer.profile(self.thread), None))
         self.require_unpaused()
         for entry in self.store.pending():
             if entry.key in session.members:
@@ -173,7 +179,7 @@ class QueueCoordinator:
         envelope = self.delivery.prepare(key, entry.prompt)
         journal = DeliveryEvidence(
             DeliveryPhase.PREPARED, prompt=envelope.prompt, checkpoint=self.observer.history_checkpoint(self.thread),
-            marker=envelope.marker, target=prepared.profile.settings, profile_binding=prepared.binding, restore_target=BASELINE,
+            marker=envelope.marker, target=prepared.profile.settings, profile_binding=prepared.binding, restore_target=BASELINE if session.restore_required else None,
         )
         # This transaction gives recovery both the member and its delivery intent.
         effect = QueueEffect(EffectKind.SEND_MESSAGE, context, request_id=key)
@@ -274,6 +280,10 @@ class QueueCoordinator:
             raise RuntimeError('New Desktop activity prevents restoring Medium')
 
     def restore(self, session):
+        if not session.restore_required:
+            # A current-settings-only session never owns the Desktop profile.
+            self.complete(session, None)
+            return True
         with self.navigation():
             context = self.store.effect_context()
             effect = QueueEffect(EffectKind.RESTORE_PROFILE, context)

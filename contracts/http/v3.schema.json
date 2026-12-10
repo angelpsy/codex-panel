@@ -29,6 +29,10 @@
         },
         "actionId": {
           "type": "string"
+        },
+        "changeModel": {
+          "type": "boolean",
+          "default": true
         }
       }
     },
@@ -503,6 +507,9 @@
           "type": "boolean"
         },
         "terminal": {
+          "type": "boolean"
+        },
+        "changeModel": {
           "type": "boolean"
         }
       }

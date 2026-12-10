@@ -204,6 +204,20 @@ class ApiV3Tests(SQLitePanelTestCase):
             self.assertEqual(tx.request(REQUEST)['actionId'], action)
             self.assertEqual(tx.diagnostic_summary()['work'], [{'request_id': REQUEST, 'kind': 'advance'}])
 
+    def test_current_settings_admission_is_durable_and_identity_includes_mode(self):
+        body = {'threadId': THREAD, 'requestId': REQUEST, 'actionId': 'review-behavior', 'changeModel': False}
+        chat = ChatView(ChatMetadata(THREAD, 'Chat'))
+        with patch.object(self.app.desktop_data, 'check'), \
+             patch.object(self.app.chats, 'get', return_value=chat), \
+             patch.object(self.app.runtime, 'schedule', return_value=False) as schedule:
+            self.assertEqual(self.call('/api/run', headers=self.bearer, body=body)[0], 202)
+            self.assertEqual(self.call('/api/run', headers=self.bearer, body=body)[0], 200)
+            self.assertEqual(self.call('/api/run', headers=self.bearer, body={**body, 'changeModel': True})[0], 409)
+            self.assertEqual(self.call('/api/run', headers=self.bearer, body={**body, 'changeModel': 'false'})[0], 400)
+        schedule.assert_called_once_with(THREAD)
+        with self.database.snapshot() as tx:
+            self.assertIs(tx.request(REQUEST)['changeModel'], False)
+
     @unittest.skipUnless(Draft202012Validator is not None, 'optional jsonschema dependency unavailable')
     def test_published_schema_is_valid_draft_2020_12(self):
         Draft202012Validator.check_schema(SCHEMA_DOCUMENT)

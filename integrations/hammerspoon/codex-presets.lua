@@ -20,13 +20,18 @@ hs.hotkey.bind(modifiers, "c", function()
   end
 end)
 
+local function normalizeLabel(value)
+  if type(value) ~= "string" then return "" end
+  return value:gsub("\194\160", " "):gsub("\226\128\175", " "):gsub("%s+", " "):match("^%s*(.-)%s*$")
+end
+
 -- The composer and its menus are near the end of the accessibility tree.
 local function controls(window, model)
   local ui = {}
   local function visit(el)
     local role = el.AXRole
     if role == "AXPopUpButton" then
-      local title = el.AXTitle or ""
+      local title = normalizeLabel(el.AXTitle)
       local namedEffort = false
       for _, suffix in ipairs({"Extra High", "Minimal", "Medium", "High", "Low", "None"}) do
         if title:lower():sub(-#suffix-1) == " " .. suffix:lower() then namedEffort = true end
@@ -35,12 +40,12 @@ local function controls(window, model)
         ui.trigger, ui.title = el, title
       end
     elseif role == "AXMenuItem" then
-      local title = el.AXTitle
+      local title = normalizeLabel(el.AXTitle)
       if title == model then ui.model = el
       elseif title == "Select model" then ui.choose = el
       elseif title == "Power" then ui.power = el end
     elseif role == "AXStaticText" then
-      local value = el.AXValue or ""
+      local value = normalizeLabel(el.AXValue)
       if type(value) == "string" and value:sub(1,#model+1) == model.." " then
         ui.level = ui.level or tonumber(value:match(", (%d+) of %d+%.$"))
       end

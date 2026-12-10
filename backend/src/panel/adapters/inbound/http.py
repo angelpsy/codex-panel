@@ -13,7 +13,7 @@ from panel.modules.execution.application.execution import SubmitAction
 
 
 ROUTES = {
-    '/api/run': lambda thread, body: SubmitAction(body.get('requestId'), thread, body.get('actionId')),
+    '/api/run': lambda thread, body: SubmitAction(body.get('requestId'), thread, body.get('actionId'), body.get('changeModel', True)),
     '/api/cancel': lambda thread, body: CancelRequest(thread, body.get('requestId'), body.get('kind')),
     '/api/request/recheck': lambda thread, body: RecheckRequest(thread, body.get('requestId')),
     '/api/open': lambda thread, body: OpenChat(thread),

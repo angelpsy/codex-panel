@@ -69,7 +69,7 @@ class SQLiteRecords:
     def identity(self, key):
         with self.database.snapshot() as tx:
             request = tx.request(key)
-        return RequestIdentity(request['threadId'], request['actionId']) if request is not None else None
+        return RequestIdentity(request['threadId'], request['actionId'], request.get('changeModel', True)) if request is not None else None
 
     def prompt(self, key):
         return self.request(key).get('prompt', '')
@@ -165,6 +165,8 @@ class SQLiteStepStore:
 
     def pending(self):
         return [QueueEntry(key, state['status'], state.get('prompt'),
+                           LegacyProfileCodec.decode(dict(state.get('action', {}).get('execution') or {}, changeModel=False))
+                           if not state.get('changeModel', True) else
                            LegacyProfileCodec.decode(state.get('action', {}).get('execution')))
                 for key, state in self.records.pending(self.thread, for_execution=True) if state['status'] != OUTCOME_UNKNOWN]
     def manual_mode(self): return LegacyProfileCodec.decode(self.records.chat(self.thread, 'manual-mode'))

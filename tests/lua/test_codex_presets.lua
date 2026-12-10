@@ -99,7 +99,7 @@ local function runCase(options)
           level=level+1
         elseif key == "escape" then
           menu=false
-          trigger.AXTitle="GPT-6 Astra " .. ({ "Light", "Medium", "High", "Extra High" })[level]
+          trigger.AXTitle="GPT-6 Astra" .. (options.spacedLabel and " \194\160  " or " ") .. ({ "Light", "Medium", "High", "Extra High" })[level]
         end
       end},
     alert={show=function() end},
@@ -160,5 +160,7 @@ assert(runCase({resume=true,noBanner=true,expected="verified_ui"}) == 0)
 assert(runCase({resume=true,nested=true,split=true,expected="verified_ui"}) == 1)
 assert(runCase({resume=true,description=true,expected="verified_ui"}) == 1)
 assert(runCase({resume=true,delayed=true,expected="verified_ui"}) == 1)
+runCase({spacedLabel=true, title="GPT-6 Astra \194\160 Medium", expected="verified_ui"})
+assert(runCase({title="GPT-6 Astra \226\128\175  Extra High ", expected="verified_ui"}) == 0)
 print("Codex preset tests: " .. cases .. " passed; all UI APIs mocked")
 return cases

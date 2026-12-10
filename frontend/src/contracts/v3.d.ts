@@ -1,6 +1,6 @@
 // Generated from contracts/http/v3.schema.json.
 export type ThreadCommand = { "threadId": string; };
-export type RunCommand = { "threadId": string; "requestId": string; "actionId": string; };
+export type RunCommand = { "threadId": string; "requestId": string; "actionId": string; "changeModel"?: boolean; };
 export type RecheckCommand = { "threadId": string; "requestId": string; };
 export type Reconciliation = { "outcome": "unknown" | "queued" | "running" | "completed" | "interrupted" | "failed" | "deleted"; };
 export type CancelCommand = { "threadId": string; "requestId": string; "kind": "delete" | "stop"; };
@@ -18,6 +18,6 @@ export type Error = { "error": string; };
 export type Chat = { "id": string; "title": string; "model": string | null; "reasoning_effort": string | null; "status": "idle" | "busy"; "pinned": boolean; "queuePaused": boolean; };
 export type Readiness = { "ready": boolean; "code": string; "message": string; "checkedAt"?: number; };
 export type Action = { "id": string; "label": string; "prompt": string; "model": string; "effort": string; "execution": { "model": string; "effort": string; "ui": { "model": string; "effort": string; "level": number; }; }; };
-export type Run = { "requestId": string; "status": string; "chatTitle": string; "threadId"?: string; "actionId"?: string; "phase"?: string; "error"?: string | null; "executionTarget"?: Array<string> | null; "turnStatus"?: string | null; "createdAt"?: number; "cancelOperation"?: Operation | null; "cancelKind"?: string | null; "cancelUnavailable"?: string; "queuePaused"?: boolean; "action"?: { "label": string | null; }; "hasPrompt"?: boolean; "terminal"?: boolean; };
+export type Run = { "requestId": string; "status": string; "chatTitle": string; "threadId"?: string; "actionId"?: string; "phase"?: string; "error"?: string | null; "executionTarget"?: Array<string> | null; "turnStatus"?: string | null; "createdAt"?: number; "cancelOperation"?: Operation | null; "cancelKind"?: string | null; "cancelUnavailable"?: string; "queuePaused"?: boolean; "action"?: { "label": string | null; }; "hasPrompt"?: boolean; "terminal"?: boolean; "changeModel"?: boolean; };
 export type Snapshot = { "apiVersion": 3; "connected": boolean; "dataReady": boolean; "lastUpdatedAt": number | null; "readiness": Readiness; "chats": Array<Chat>; "modes": Array<Array<string>>; "actions": Array<Action>; "runs": Array<Run>; "dataError"?: { "database": string; "path": string; "detail": string; }; "retryAfterSeconds"?: 5; };
 export type CancellationTarget = { "kind": "queued" | "running" | "finished" | "absent" | "unknown" | "unsent"; "queueId"?: string | null; "turnId"?: string | null; "turnStatus"?: string | null; };

@@ -112,7 +112,8 @@ class Simulation:
 
 def request(key, config):
     return dict(requestId=key, threadId=THREAD, status=WAITING, prompt=key,
-                actionId='review', action={'execution':config})
+                actionId='review', changeModel=config.get('changeModel', True),
+                action={'execution':{k:v for k,v in config.items() if k != 'changeModel'}})
 
 
 class MemoryStepStore:
@@ -215,6 +216,45 @@ class QueueStepTests(unittest.TestCase):
     def journal(self, key='one'):
         with self.database.snapshot() as tx:
             return tx.delivery(key)
+
+    def test_current_settings_never_apply_or_restore_and_survive_restart(self):
+        for backend in ('sqlite', 'memory'):
+            with self.subTest(backend=backend), tempfile.TemporaryDirectory() as directory:
+                entries = [('one', dict(ASTRA, changeModel=False)), ('two', dict(ASTRA, changeModel=False))]
+                simulator, worker = self.shared_worker(backend, entries, Path(directory))
+                simulator.model = ('custom-model', 'custom-effort')
+                for _ in range(20):
+                    worker().run_ready('one')
+                    session = worker().store.session()
+                    if session is None:
+                        break
+                    # External settings remain owned by Desktop in this mode.
+                    simulator.model = ('another-model', 'high')
+                    simulator.sleep(session.not_before - simulator.time())
+                else:
+                    self.fail('current-settings session did not finish')
+                self.assertEqual([event[0] for event in simulator.events].count('send'), 2)
+                self.assertFalse(any(event[0] in ('model', 'restore') for event in simulator.events))
+                self.assertEqual(simulator.model, ('another-model', 'high'))
+                self.assertTrue(all(j.phase == 'completed_group' for j in worker().store.journals(['one', 'two']).values()))
+
+    def test_mixed_groups_restore_only_settings_owned_by_panel(self):
+        self.submit('one', ASTRA)
+        self.submit('two', dict(ASTRA, changeModel=False))
+        self.drain()
+        self.assertEqual([event[0] for event in self.desktop.events].count('send'), 2)
+        self.assertEqual([event[0] for event in self.desktop.events].count('model'), 1)
+        self.assertEqual([event[0] for event in self.desktop.events].count('restore'), 1)
+        self.assertEqual(self.desktop.model, BASELINE)
+
+    def test_current_settings_uncertain_delivery_is_never_repeated(self):
+        self.submit('one', dict(ASTRA, changeModel=False))
+        self.desktop.crash_at = 'after_cli'
+        with self.assertRaises(WorkerLost):
+            self.coordinator().run_ready('one')
+        with self.assertRaises(RuntimeError):
+            self.coordinator().run_ready('one')
+        self.assertEqual([event[0] for event in self.desktop.events], ['send'])
 
     def test_busy_group_late_admission_and_a_b_a(self):
         for key, profile in [('one', ASTRA), ('two', ASTRA), ('three', SOL), ('four', ASTRA)]:

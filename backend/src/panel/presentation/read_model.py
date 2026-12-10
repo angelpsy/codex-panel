@@ -89,7 +89,7 @@ def project_runs(records, cancellation_view, title, unavailable_error, recoverab
             cancellation_reason = None
             state = records.request(key)
             execution = state.get('action', {}).get('execution')
-            state['executionTarget'] = [execution['model'], execution['effort']] if execution else None
+            state['executionTarget'] = [execution['model'], execution['effort']] if execution and state.get('changeModel', True) else None
             journal = records.delivery(key)
             if journal is not None:
                 apply_delivery_view(state, journal)
@@ -116,7 +116,7 @@ def project_runs(records, cancellation_view, title, unavailable_error, recoverab
                 state['queuePaused'] = True
             fields = {
                 'threadId': 'thread_id', 'actionId': 'action_id', 'phase': 'phase',
-                'error': 'error', 'executionTarget': 'execution_target', 'turnStatus': 'turn_status',
+                'changeModel': 'change_model', 'error': 'error', 'executionTarget': 'execution_target', 'turnStatus': 'turn_status',
                 'createdAt': 'created_at', 'cancelOperation': 'cancel_operation',
                 'cancelKind': 'cancel_kind', 'cancelUnavailable': 'cancel_unavailable', 'queuePaused': 'queue_paused',
             }

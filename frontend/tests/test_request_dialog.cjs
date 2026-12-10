@@ -38,7 +38,7 @@ const {createTestPanel} = require('./panel_fixture.cjs');
  const contents=element=>[element.textContent,...element.children.flatMap(contents)];
  await panel.refresh();
  nodes.get('chat-chat').onclick();
- const row=nodes.get('action-chat-quality');
+ const row=nodes.get('action-chat-quality-preset');
  row.onclick();
  row.onclick();
  assert.equal(node().open,true);
@@ -77,7 +77,7 @@ const {createTestPanel} = require('./panel_fixture.cjs');
  node('review').onclick();
  assert.equal(node().open,false);
  assert.equal(calls.some(([path])=>path==='/api/run'),false);
- await nodes.get('action-chat-quality').onclick();
+ await nodes.get('action-chat-quality-preset').onclick();
  assert.equal(calls.at(-1)[0],'/api/run');
 
  const restore=run('restoration',50,{
@@ -85,7 +85,7 @@ const {createTestPanel} = require('./panel_fixture.cjs');
  });
  runs=[restore];
  await panel.refresh();
- nodes.get('action-chat-quality').onclick();
+ nodes.get('action-chat-quality-preset').onclick();
  assert.match(contents(node('details')).join(' '),/Ответ получен/);
  assert.match(contents(node('details')).join(' '),/Модель осталась прежней/);
  node().oncancel({preventDefault(){}});

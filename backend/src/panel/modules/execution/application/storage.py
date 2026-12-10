@@ -11,6 +11,7 @@ from panel.modules.execution.domain.execution import ProfileSelection, SessionPh
 class RequestIdentity:
     thread: str
     action_id: str
+    change_model: bool = True
 
 
 @dataclass(frozen=True)

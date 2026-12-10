@@ -27,13 +27,15 @@ class LegacyRequestCodec:
             record['requestId'], ChatRef(record['threadId']),
             ActionSnapshot(record.get('actionId', action.get('id', '')),
                            record.get('prompt', ''), profile, record.get('actionDigest')),
-            record['status'], record.get('createdAt'),
+            record['status'], record.get('createdAt'), record.get('changeModel', True),
         )
 
     @staticmethod
     def encode(request, original):
         record = deepcopy(original)
         record.update(requestId=request.request_id, threadId=request.chat.id, status=request.status)
+        if not request.change_model or 'changeModel' in record:
+            record['changeModel'] = request.change_model
         if 'prompt' in record or request.snapshot.prompt:
             record['prompt'] = request.snapshot.prompt
         if 'actionId' in record:
@@ -137,7 +139,8 @@ class LegacyProfileCodec:
             return None
         profile = (ExecutionProfile(config['model'], config['effort'])
                    if isinstance(config, dict) and 'model' in config and 'effort' in config else None)
-        return ProfileSelection(profile, StoredProfileBinding(deepcopy(config)))
+        return ProfileSelection(profile, StoredProfileBinding(deepcopy(config)),
+                                config.get("changeModel", True) if isinstance(config, dict) else True)
 
     @staticmethod
     def encode(selection):

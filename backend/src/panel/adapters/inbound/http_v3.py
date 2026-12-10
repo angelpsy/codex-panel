@@ -15,7 +15,7 @@ RUN_FIELDS = {
     'error': 'error', 'execution_target': 'executionTarget', 'turn_status': 'turnStatus',
     'created_at': 'createdAt', 'cancel_operation': 'cancelOperation', 'cancel_kind': 'cancelKind',
     'cancel_unavailable': 'cancelUnavailable', 'queue_paused': 'queuePaused',
-    'has_prompt': 'hasPrompt', 'terminal': 'terminal',
+    'change_model': 'changeModel', 'has_prompt': 'hasPrompt', 'terminal': 'terminal',
 }
 
 
